@@ -110,8 +110,11 @@ security:
       - any-glob-to-any-file:
           - ".github/CODEOWNERS"
           - "dotfiles/.codex/hooks/**/*"
+          - "dotfiles/.config/environment.d/**/*"
+          - "dotfiles/.config/httpie/**/*"
           - "dotfiles/.config/k9s/**/*"
           - "dotfiles/.config/pip/**/*"
+          - "dotfiles/.config/vlc/**/*"
           - "dotfiles/.gemini/**/*"
           - "dotfiles/.gnupg/**/*"
           - "dotfiles/.ssh/**/*"

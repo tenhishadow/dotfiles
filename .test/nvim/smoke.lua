@@ -272,6 +272,35 @@ local function run_lsp_request(bufnr, client, test)
   end
 end
 
+local function get_path(tbl, path)
+  local value = tbl
+  for _, key in ipairs(path) do
+    if type(value) ~= "table" then
+      return nil
+    end
+    value = value[key]
+  end
+  return value
+end
+
+-- Compare values of the attached client's effective configuration, so a
+-- merge in config.lsp cannot silently drop an option the server must receive.
+local function run_lsp_config_checks(client, test)
+  for _, check in ipairs(test.lsp.config or {}) do
+    local actual = get_path(client.config, check.path)
+    if actual ~= check.value then
+      add_error(
+        ("LSP config %s for %s: expected %s, got %s"):format(
+          table.concat(check.path, "."),
+          test.name,
+          vim.inspect(check.value),
+          vim.inspect(actual)
+        )
+      )
+    end
+  end
+end
+
 local function run_lsp(test, bufnr)
   if not test.lsp or not test.lsp.candidates then
     return
@@ -289,6 +318,9 @@ local function run_lsp(test, bufnr)
   end
   run_lsp_keymaps(bufnr, test.name)
   local client = get_matching_client(bufnr, expected)
+  if client then
+    run_lsp_config_checks(client, test)
+  end
   run_lsp_request(bufnr, client, test)
 end
 
@@ -507,6 +539,19 @@ local function run_vimwiki_command_check()
   vim.bo[bufnr].modified = false
   pcall(vim.api.nvim_buf_delete, bufnr, { force = true })
   vim.fn.delete(wiki_root, "rf")
+end
+
+local function run_lazy_option_checks()
+  local ok_lazy_config, lazy_config = pcall(require, "lazy.core.config")
+  if not ok_lazy_config then
+    add_error("Lazy config unavailable for option checks")
+    return
+  end
+  -- The update checker would poll every plugin repository in the background.
+  local checker = lazy_config.options and lazy_config.options.checker or {}
+  if checker.enabled ~= false then
+    add_error("lazy.nvim update checker is enabled")
+  end
 end
 
 local function run_plugin_checks()
@@ -838,6 +883,7 @@ dofile(base_root .. "/treesitter_runtime.lua")(add_error)
 run_mason_utils_tests()
 run_executable_utils_tests()
 run_vimwiki_command_check()
+run_lazy_option_checks()
 run_plugin_checks()
 run_tool_inventory_checks()
 run_save_behavior_checks()
@@ -898,6 +944,9 @@ local tests = {
     lsp = {
       candidates = {
         { servers = { "yamlls" }, binaries = { "yaml-language-server" } },
+      },
+      config = {
+        { path = { "settings", "yaml", "schemaStore", "enable" }, value = false },
       },
     },
   },
@@ -1131,6 +1180,11 @@ local tests = {
     lsp = {
       candidates = {
         { servers = { "ts_ls", "tsserver" }, binaries = { "typescript-language-server" } },
+      },
+      config = {
+        { path = { "init_options", "disableAutomaticTypingAcquisition" }, value = true },
+        -- lspconfig's default must survive the deep merge in config.lsp.
+        { path = { "init_options", "hostInfo" }, value = "neovim" },
       },
       request = {
         method = "textDocument/hover",

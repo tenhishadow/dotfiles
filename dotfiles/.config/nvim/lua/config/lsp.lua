@@ -207,7 +207,6 @@ local function add_schema_settings(configs)
       "yaml.helm-values",
     }
     configs.yamlls.settings = {
-      redhat = { telemetry = { enabled = false } },
       yaml = {
         completion = true,
         hover = true,
@@ -301,7 +300,6 @@ local function build_server_configs(capabilities)
             vim.fn.stdpath("config"),
           },
         },
-        telemetry = { enable = false },
       },
     }
   end
@@ -367,6 +365,13 @@ local function build_server_configs(capabilities)
   local typescript_server = server_name("ts_ls", "tsserver")
   if configs[typescript_server] then
     configs[typescript_server].cmd = { "typescript-language-server", "--stdio" }
+    -- Automatic type acquisition installs @types packages from the npm
+    -- registry for untyped imports; keep TypeScript on local types only.
+    configs[typescript_server].init_options = vim.tbl_deep_extend(
+      "force",
+      configs[typescript_server].init_options or {},
+      { disableAutomaticTypingAcquisition = true }
+    )
   end
 
   if has_any(languages.lsp_bins.systemd_lsp) then

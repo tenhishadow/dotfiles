@@ -60,6 +60,11 @@
         wrapped: false
         key: MetricsReportingEnabled
         value: false
+      # Chromium ignores this policy unless the JSON value is an integer.
+      - path: /etc/chromium/policies/managed/10-dotfiles-managed.json
+        wrapped: false
+        key: SafeBrowsingProtectionLevel
+        value: 1
       - path: /etc/firefox/policies/policies.json
         wrapped: true
         key: DisableTelemetry
@@ -68,10 +73,51 @@
         wrapped: true
         key: DisableTelemetry
         value: true
+      - path: /etc/thunderbird/policies/policies.json
+        wrapped: true
+        key: InAppNotification
+        value:
+          Disabled: true
+          DonationEnabled: false
+          SurveyEnabled: false
+          MessageEnabled: false
+      - path: /etc/firefox/policies/policies.json
+        wrapped: true
+        key: FirefoxSuggest
+        value:
+          OnlineEnabled: false
+          WebSuggestions: false
+          SponsoredSuggestions: false
+          Locked: true
+      - path: /etc/firefox/policies/policies.json
+        wrapped: true
+        key: AIControls
+        value:
+          Default:
+            Value: blocked
+            Locked: true
+          Translations:
+            Value: available
+            Locked: false
+          PDFAltText:
+            Value: available
+            Locked: false
       - path: /etc/vscode/policy.json
         wrapped: false
         key: TelemetryLevel
         value: "off"
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotOtelEnabled
+        value: false
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotOtelCaptureContent
+        value: false
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotSessionSync
+        value: false
   tasks:
     - name: Dotfiles Test | Inspect migrated Ponytail directory
       ansible.builtin.stat:

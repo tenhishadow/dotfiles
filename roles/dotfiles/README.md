@@ -62,7 +62,9 @@ facts are also role-prefixed to keep validation output clear.
 
 This role now includes safe user-level configs for tools already represented in
 the workstation package manifest, including Gemini CLI, K9s, Git Delta,
-Terraform CLI, bat, ripgrep, btop, direnv, npm, Yarn, and pip.
+Terraform CLI, bat, ripgrep, btop, direnv, npm, Yarn, pip, HTTPie, and VLC.
+Gemini CLI settings and the VLC first-run answers are copy-once baselines
+because those applications rewrite their files.
 
 Codex ships a secret-free base-configuration example, task-focused profiles,
 a deterministic command-safety hook, and an opt-in Ponytail skill. The example

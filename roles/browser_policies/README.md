@@ -103,6 +103,13 @@ The default targets cover both Brave and Chromium. They share the documented
 Chromium privacy baseline, while Brave-specific policy keys remain scoped to
 the Brave target.
 
+Keep each value in the type that the Chromium policy schema declares. For
+example, `SafeBrowsingProtectionLevel` is an integer: Chromium reports a quoted
+`"1"` as a type error and leaves the protection level unenforced. Deprecated
+policies that the installed browser no longer reads, such as
+`SafeBrowsingExtendedReportingEnabled` (no effect since Chromium 145), are not
+part of the baseline.
+
 ## Firefox-Based Browsers
 
 Add targets to `browser_policies_firefox_targets`. Each item owns the complete
@@ -124,7 +131,9 @@ support the Firefox enterprise policy file format.
 
 The Firefox baseline disables telemetry, studies, feedback commands, and
 remote experimental improvements. Browser updates remain owned by the system
-package manager.
+package manager. Firefox 162 still accepts `DisablePocket` and
+`FirefoxHome.Snippets` in its schema but has no handler for either, so the
+baseline omits them.
 
 ## Thunderbird
 
@@ -142,8 +151,10 @@ browser_policies_thunderbird_targets:
 The default Thunderbird policy keys are verified against the official
 Thunderbird policy templates. They disable telemetry, DNS prefetching,
 login-save prompts, password-manager access, and in-app donation, survey, and
-message notifications where supported by the installed Thunderbird version. The
-`InAppNotification_*` keys require Thunderbird 139 or newer.
+message notifications where supported by the installed Thunderbird version.
+Thunderbird 162 reads the in-app notification settings only as the nested
+`InAppNotification` object; flat `InAppNotification_*` keys are not in its
+policy schema and are ignored.
 
 This role does not manage mail accounts, profile data, saved passwords, local
 mail cache, extensions installed inside a runtime profile, address books,
