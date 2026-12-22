@@ -19,8 +19,10 @@ Review especially:
 - Package installation in the opt-in system layer
 - TuneD's privileged desktop profile bridge and host-specific CPU policy
 - AUR helper source, PKGBUILD, and build behavior in the opt-in system layer
-- VM time synchronization and Chrony's configured permission to step a clock
-  that differs by more than one second
+- The configured NTP sources and Chrony's permission to step a VM clock that
+  differs by more than one second, including after startup. Review the
+  [time synchronization policy](../roles/system/README.md#time-synchronization)
+  before using these defaults for workloads sensitive to backward clock steps.
 - npm, Yarn, pip, Terraform, K9s, and other user-level tool defaults
 
 Do not treat these values as universally secure. Adapt them to the host, threat

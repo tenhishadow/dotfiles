@@ -176,6 +176,8 @@
 - name: System | Run drop-in tasks
   ansible.builtin.include_tasks:
     file: sys-dropins.yml
+  vars:
+    system_selected_dropins: "{{ system_dropins | rejectattr('name', 'equalto', 'timesyncd') | list }}"
 
 - name: System | Run SSHD tasks
   ansible.builtin.include_tasks:

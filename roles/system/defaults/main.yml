@@ -58,12 +58,8 @@ system_ntp_servers:
   - 1.lu.pool.ntp.org
   - 2.ch.pool.ntp.org
   - 3.ch.pool.ntp.org
-system_ntp_fallback_servers:
-  - pool.ntp.org
-  - 2.arch.pool.ntp.org
-  - 0.arch.pool.ntp.org
-  - 3.arch.pool.ntp.org
-  - 1.arch.pool.ntp.org
+# Leave the systemd fallback list alone unless inventory explicitly overrides it.
+system_ntp_fallback_servers: []
 
 system_chrony_config_path: /etc/chrony.conf
 system_chrony_drift_path: /var/lib/chrony/drift
@@ -139,9 +135,14 @@ system_timesyncd_dropin_path: "{{ system_timesyncd_dropin_dir }}/10-dotfiles.con
 system_timesyncd_legacy_dropin_paths:
   - "{{ system_timesyncd_dropin_dir }}/10-ans-workstation.conf"
 system_timesyncd_main_path: /etc/systemd/timesyncd.conf
-system_timesyncd_settings:
-  NTP: "{{ system_ntp_servers | join(' ') }}"
-  FallbackNTP: "{{ system_ntp_fallback_servers | join(' ') }}"
+system_timesyncd_settings: >-
+  {{
+    {'NTP': system_ntp_servers | join(' ')}
+    | combine(
+        {'FallbackNTP': system_ntp_fallback_servers | join(' ')}
+        if system_ntp_fallback_servers else {}
+      )
+  }}
 system_sshd_dropin_dir: /etc/ssh/sshd_config.d
 system_sshd_dropin_path: "{{ system_sshd_dropin_dir }}/20-dotfiles.conf"
 system_sshd_dropin_include_path: "{{ system_sshd_dropin_dir }}/*.conf"

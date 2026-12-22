@@ -35,3 +35,9 @@ explicitly unmasked, and competing NTP units are stopped and masked. Disabling
 the applicable backend selects no fallback daemon. This remains part of the
 explicit opt-in system layer and is not applied by the default dotfiles
 workflow.
+
+On physical hosts, the next system apply removes the old explicit
+`FallbackNTP` line from the managed drop-in unless inventory supplies a
+nonempty `system_ntp_fallback_servers` list. The primary pools stay the same.
+Preview the diff with `go-task system:check -- --tags time` and expect a
+timesyncd restart if the file changes.

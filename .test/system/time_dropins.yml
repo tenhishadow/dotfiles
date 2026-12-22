@@ -1,0 +1,23 @@
+---
+# Exercise the real tag selection and renderer without managing host units.
+# The container guards still prevent service restarts.
+system_ntp_servers: [a.example.invalid, b.example.invalid]
+system_dropins:
+  - name: timesyncd
+    render_style: systemd
+    section: Time
+    settings: "{{ system_timesyncd_settings }}"
+    dropin_dir: /tmp/dotfiles-time-tags
+    dropin_path: /tmp/dotfiles-time-tags/timesyncd.conf
+    legacy_dropin_paths: []
+    notify: Timesyncd | Restart service
+    manage_when: true
+  - name: journald
+    render_style: systemd
+    section: Journal
+    settings: "{{ system_journald_settings }}"
+    dropin_dir: /tmp/dotfiles-time-tags
+    dropin_path: /tmp/dotfiles-time-tags/journald.conf
+    legacy_dropin_paths: []
+    notify: Journald | Restart service
+    manage_when: true

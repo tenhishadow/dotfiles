@@ -54,7 +54,7 @@
         or system_ntp_servers | length > 0
       - system_ntp_fallback_servers is sequence
       - system_ntp_fallback_servers is not string
-      - not (system_timesyncd_enabled | bool) or system_ntp_fallback_servers | length > 0
+      - system_ntp_fallback_servers is not mapping
       - system_chrony_leap_timezone is string
       - system_chrony_leap_timezone is regex('^[A-Za-z0-9_+./-]+$')
       - system_locales is sequence

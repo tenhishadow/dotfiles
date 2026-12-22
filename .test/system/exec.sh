@@ -178,6 +178,32 @@ check_time_tag_contract() {
   fi
 }
 
+check_time_dropin_tags() {
+  local timesyncd=/tmp/dotfiles-time-tags/timesyncd.conf
+  local journald=/tmp/dotfiles-time-tags/journald.conf
+  local -a time_playbook=(uv run ansible-playbook playbook_system.yml -e @.test/system/time_dropins.yml)
+
+  "${time_playbook[@]}" --tags time --skip-tags pkg
+  if [[ -e "${journald}" ]] \
+      || ! grep -Fxq 'NTP=a.example.invalid b.example.invalid' "${timesyncd}" \
+      || grep -q '^FallbackNTP=' "${timesyncd}"; then
+    printf '%s\n' 'The time tag must write only the time drop-in and leave fallback servers at their system default.' >&2
+    exit 1
+  fi
+
+  "${time_playbook[@]}" --skip-tags time,pkg,aur -e '{"system_ntp_servers":["changed.example.invalid"]}'
+  if [[ ! -s "${journald}" ]] || ! grep -Fxq 'NTP=a.example.invalid b.example.invalid' "${timesyncd}"; then
+    printf '%s\n' 'Skipping time must leave the time drop-in intact and still manage journald.' >&2
+    exit 1
+  fi
+
+  "${time_playbook[@]}" --tags time --skip-tags pkg -e '{"system_ntp_fallback_servers":["fallback.example.invalid"]}'
+  if ! grep -Fxq 'FallbackNTP=fallback.example.invalid' "${timesyncd}"; then
+    printf '%s\n' 'The time tag lost an explicit fallback server override.' >&2
+    exit 1
+  fi
+}
+
 check_nodejs_package_migration() {
   local -a nodejs_contract
   local nodejs_minimum
@@ -480,3 +506,4 @@ if any(facts.get(key) != value for key, value in expected.items()):
 print("Verified real container guards with CI=false and time backend=none.")
 PY
 run_convergence_check browser-policies playbook_browser_policies.yml
+check_time_dropin_tags

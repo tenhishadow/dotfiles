@@ -117,6 +117,12 @@
     - system_time_backend != 'none'
     - system_time_wait_required | bool
 
+- name: Timesyncd | Run drop-in tasks
+  ansible.builtin.include_tasks:
+    file: sys-dropins.yml
+  vars:
+    system_selected_dropins: "{{ system_dropins | selectattr('name', 'equalto', 'timesyncd') | list }}"
+
 - name: Chrony | Render configuration
   become: true
   ansible.builtin.template:

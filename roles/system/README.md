@@ -78,9 +78,9 @@ The role keeps privileged behavior explicit and guarded:
    install the package manifest under tag `pkg` when packages are enabled.
 6. Bootstrap the AUR helper under tag `aur` when AUR is enabled, apply mode is
    active, and the host is safe.
-7. Run time, locale, console, login, limits, cron, sysctl, drop-in (journald and
-   physical-host timesyncd, described by `system_dropins`), SSHD, OS, Docker,
-   laptop, TuneD, and user-service task files according to feature flags.
+7. Configure time, including the selected daemon's configuration and services.
+8. Run locale, console, login, limits, cron, sysctl, remaining drop-ins, SSHD,
+   OS, Docker, laptop, TuneD, and user-service tasks according to feature flags.
 
 ## Feature Flags
 
@@ -108,6 +108,11 @@ Disable a feature in host vars instead of removing tasks from the role.
 
 ## Time Synchronization
 
+Use `go-task system:check -- --tags time` to preview the timezone, time packages,
+configuration, and service changes together. Add `--skip-tags pkg` if packages
+are already managed separately. With `--skip-tags time`, the role still validates
+inputs and manages independent drop-ins such as journald.
+
 Virtual machines use `/etc/chrony.conf` with the configured
 `system_ntp_servers` as pools. By default, each pool contributes at most one source,
 initial measurements use `iburst`, and the drift estimate persists under
@@ -117,8 +122,15 @@ workstation-oriented tradeoff before copying it to a server or a host where
 backward clock steps would be unsafe. The negative update limit is an explicit
 VM policy; see upstream [makestep behavior](https://chrony-project.org/doc/4.8/chrony.conf.html#makestep).
 
-Physical hosts use the same primary servers and the configured fallback list
-through the managed `systemd-timesyncd` drop-in.
+Physical hosts use the same primary servers in the `systemd-timesyncd` drop-in.
+An empty `system_ntp_fallback_servers` list (the default) leaves `FallbackNTP`
+to systemd. A nonempty list overrides it. [systemd uses fallback servers](https://man.archlinux.org/man/timesyncd.conf.5.en#OPTIONS)
+only when it has no other server information. To try additional servers when
+the first one is unreachable, include them in `system_ntp_servers`.
+
+On a physical host, check `timedatectl status` for clock synchronization and
+`timedatectl timesync-status` for the selected server and last measured offset.
+Repeat the checks after reconnecting to the network or resuming a laptop.
 
 An existing boot-time synchronization wait follows the selected daemon. If
 either `chrony-wait.service` or `systemd-time-wait-sync.service` was enabled,
@@ -359,7 +371,8 @@ the former Node.js LTS provider with the selected provider, verifies the Node.js
 and npm runtime, and requires a zero-change second package pass.
 
 The native role contract test verifies VM, physical-host, disabled, and guarded
-time backend selection. The container intentionally cannot cover service
+time backend selection. The container uses temporary drop-ins to check both
+directions of the `time` tag and fallback overrides. It cannot cover service
 enablement, real NTP synchronization, SSHD, sysctl loading, Docker daemon
 restart, AUR execution, VM lifecycle, or hardware behavior. A real guest or
 physical host must verify the selected time daemon after check mode. See

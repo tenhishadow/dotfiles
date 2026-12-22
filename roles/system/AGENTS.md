@@ -18,11 +18,10 @@ Keep the high-level flow predictable:
 - Validate role variables.
 - Install `system_packages` with tag `pkg`.
 - Run AUR helper tasks with tag `aur` only when guarded as safe.
-- Run timezone tasks and select Chrony for virtual machines or timesyncd for
-  physical hosts when systemd is manageable.
+- Run timezone tasks and configure the selected daemon before starting it.
+  Keep the timesyncd drop-in inside the `time` tag.
 - Run locale, console, login, limits, cron, and sysctl tasks.
-- Run the shared drop-in flow (`sys-dropins.yml` over `system_dropins`:
-  journald and timesyncd) and the SSHD tasks.
+- Run the remaining shared drop-ins and the SSHD tasks.
 - Run Arch Linux tasks and opt-in periodic TRIM timer management.
 - Run Docker tasks only when not in CI and not in a container; keep overlay
   module options behind `system_docker_overlay_options_enabled`.

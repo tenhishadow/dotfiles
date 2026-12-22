@@ -73,9 +73,10 @@ promptly; physical hosts use `systemd-timesyncd`. Disabling the backend for the
 detected host class selects no fallback daemon. Confirm that VM clock stepping
 is acceptable for the workloads on the target host.
 
+Preview just this part of the role with `go-task system:check -- --tags time`.
 Containers and CI skip both timezone changes and time-daemon management. The
 [time synchronization contract](../roles/system/README.md#time-synchronization)
-includes read-only verification for a real VM after an authorized apply.
+includes read-only verification for physical hosts and VMs.
 
 The local host values are personal workstation choices. They are not a generic
 security baseline and should not be copied to servers, shared systems, or other

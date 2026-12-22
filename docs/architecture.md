@@ -51,8 +51,10 @@ the branches appear covered.
 
 When time management and the host-class backend are enabled on a manageable
 systemd host, the system role selects exactly one time daemon: Chrony on virtual
-machines and `systemd-timesyncd` on physical hosts. It unmasks the selected
-service and stops and masks other known NTP daemons. A disabled applicable
+machines and `systemd-timesyncd` on physical hosts. The `time` tag covers both
+configuration and service management. The shared drop-in tasks render the
+timesyncd configuration in this phase and journald separately. The role unmasks
+the selected service and stops and masks other known NTP daemons. A disabled applicable
 backend, containers, and CI select no daemon. The native role contract proves
 selection logic; only a real host can prove service activation and clock
 synchronization. Containers share their host's clock, and the role skips
