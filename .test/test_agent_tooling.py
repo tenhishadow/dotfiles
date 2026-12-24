@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -11,11 +10,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-PACKAGE_DIRS = (
-    "dotfiles/.local/share/codex-cli/locked",
-    "dotfiles/.local/share/codex-mcp/context7",
-    "dotfiles/.local/share/codex-mcp/playwright",
-)
+LAUNCHERS = {
+    "codex": ("codex-cli/locked", "codex"),
+    "codex-context7-mcp": ("codex-mcp/context7", "context7-mcp"),
+    "codex-playwright-mcp": ("codex-mcp/playwright", "playwright-mcp"),
+}
 # System runtimes the launcher falls back to, in order.
 FALLBACK_RUNTIMES = (
     "/usr/local/bin/codex",
@@ -35,27 +34,23 @@ def test_managed_configs_parse_to_mappings(repo_root: Path, suffix):
 
 
 def test_launcher_and_bootstrap_disable_optional_reporting(
-    repo_root: Path, tmp_path: Path
+    repo_root: Path, tmp_path: Path, run_command, write_script
 ):
     """The launcher must also protect existing, owner-managed installations."""
     payload = repo_root / "dotfiles"
     example = tomllib.loads(
         (payload / ".codex/config.example.toml").read_text(encoding="utf-8")
     )
-    binary = tmp_path / "codex-cli/locked/node_modules/.bin/codex"
-    binary.parent.mkdir(parents=True)
-    binary.write_text(
+    binary = tmp_path / ".local/share/codex-cli/locked/node_modules/.bin/codex"
+    write_script(
+        binary,
         f"#!{sys.executable}\n"
         "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
-        encoding="utf-8",
     )
-    binary.chmod(0o700)
     original = ["exec", "--", "a single argument", ""]
-    result = subprocess.run(
+    result = run_command(
         [payload / ".local/bin/codex", *original],
-        env={"HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
+        env={"HOME": str(tmp_path)},
         check=True,
         timeout=5,
     )
@@ -77,26 +72,22 @@ def test_launcher_and_bootstrap_disable_optional_reporting(
         assert otel["tool_result"]["max_bytes"] == 0
 
 
-def test_launcher_finds_the_locked_runtime_in_the_default_data_home(
-    repo_root: Path, tmp_path: Path
+@pytest.mark.parametrize("launcher", LAUNCHERS)
+def test_launchers_use_the_directory_that_holds_the_linked_lockfiles(
+    repo_root: Path, tmp_path: Path, run_command, write_script, launcher
 ):
-    """`go-task codex:install` writes here when XDG_DATA_HOME is unset."""
-    binary = tmp_path / ".local/share/codex-cli/locked/node_modules/.bin/codex"
-    binary.parent.mkdir(parents=True)
-    binary.write_text(
-        f"#!{sys.executable}\nimport sys\nprint(sys.argv[-1])\n",
-        encoding="utf-8",
-    )
-    binary.chmod(0o700)
-    result = subprocess.run(
-        [repo_root / "dotfiles/.local/bin/codex", "resume"],
-        env={"HOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
+    """The role links fixed paths, and Codex drops XDG variables for MCP."""
+    package, command = LAUNCHERS[launcher]
+    home = tmp_path / "home with spaces"
+    binary = home / ".local/share" / package / "node_modules/.bin" / command
+    write_script(binary, '#!/bin/sh\nprintf "%s\\n" "$0"\n')
+    result = run_command(
+        [repo_root / "dotfiles/.local/bin" / launcher, "resume"],
+        env={"HOME": str(home), "XDG_DATA_HOME": str(tmp_path / "other")},
         check=True,
         timeout=5,
     )
-    assert result.stdout == "resume\n"
+    assert result.stdout == f"{binary}\n"
 
 
 @pytest.mark.skipif(
@@ -104,14 +95,11 @@ def test_launcher_finds_the_locked_runtime_in_the_default_data_home(
     reason="a system Codex fallback exists on this host",
 )
 def test_launcher_without_any_runtime_points_to_the_install_task(
-    repo_root: Path, tmp_path: Path
+    repo_root: Path, tmp_path: Path, run_command
 ):
-    result = subprocess.run(
+    result = run_command(
         [repo_root / "dotfiles/.local/bin/codex", "exec", "hello"],
-        env={"HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=False,
+        env={"HOME": str(tmp_path)},
         timeout=5,
     )
     assert result.returncode == 127
@@ -156,11 +144,11 @@ def test_ponytail_deploys_as_files_and_removes_the_legacy_directory_link(
     )
 
 
-@pytest.mark.parametrize("directory", PACKAGE_DIRS)
+@pytest.mark.parametrize("directory", [path for path, _ in LAUNCHERS.values()])
 def test_package_locks_match_manifests_and_have_integrity(
     repo_root: Path, directory
 ):
-    package_dir = repo_root / directory
+    package_dir = repo_root / "dotfiles/.local/share" / directory
     manifest = json.loads((package_dir / "package.json").read_text())
     lock = json.loads((package_dir / "package-lock.json").read_text())
     dependencies = manifest["dependencies"]
