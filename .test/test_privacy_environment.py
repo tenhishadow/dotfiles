@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -53,6 +52,7 @@ STRICT_VALUES = {
 }
 
 
+@pytest.fixture(scope="module", name="environment_d")
 def _environment_d() -> dict[str, str]:
     values: dict[str, str] = {}
     for line in ENVIRONMENT_D.read_text(encoding="utf-8").splitlines():
@@ -67,81 +67,64 @@ def _environment_d() -> dict[str, str]:
     }
 
 
-def _environment(command: list[str], env: dict[str, str]) -> dict[str, str]:
-    result = subprocess.run(
-        command, env=env, capture_output=True, check=True, timeout=30
-    )
-    entries = result.stdout.decode("utf-8").split("\0")
-    return dict(entry.split("=", 1) for entry in entries if entry)
+def _assert_exports(expected, actual):
+    # Report keys only. A system profile can add private values.
+    wrong = [key for key, value in expected.items() if actual.get(key) != value]
+    assert not wrong, f"Missing or different environment variables: {wrong}"
 
 
-def _bash(tmp_path: Path, script: str, preset: dict[str, str]):
-    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], **preset}
-    command = ["bash", "--norc", "--noprofile", "-c", script, "bash"]
-    return _environment([*command, str(BASHRC)], env)
-
-
-def _sourced(tmp_path: Path, preset: dict[str, str] | None = None):
-    # `bash -c` is non-interactive, so .bashrc reaches its interactive-shell
-    # return: only what it exports before that line is visible here.
-    return _bash(tmp_path, 'source "$1"; env -0', preset or {})
-
-
-def test_non_interactive_shell_gets_every_environment_d_opt_out(
-    tmp_path: Path,
-):
-    expected = _environment_d()
-    assert expected, "environment.d declares no privacy opt-outs"
-    sourced = _sourced(tmp_path)
-    missing = sorted(
-        name for name, value in expected.items() if sourced.get(name) != value
-    )
-    assert not missing, (
-        f"non-interactive .bashrc lacks or differs on: {missing}"
-    )
-
-
-def test_login_shell_reads_the_opt_outs_through_bash_profile(tmp_path: Path):
-    # Code OSS and other desktop launchers resolve the environment through a
-    # login shell, which reaches .bashrc only through .bash_profile.
+@pytest.fixture(name="shell_environment")
+def _shell_environment(tmp_path, run_command):
+    """Read only the environment, even if a system profile writes to stdout."""
     shutil.copy(BASH_PROFILE, tmp_path / ".bash_profile")
     shutil.copy(BASHRC, tmp_path / ".bashrc")
     output = tmp_path / "environment"
-    subprocess.run(
-        ["bash", "-l", "-c", 'env -0 > "$1"', "bash", output],
-        env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
-        capture_output=True,
-        check=True,
-        timeout=30,
-    )
-    # A file keeps any output of system profile scripts out of the data.
-    entries = output.read_bytes().decode("utf-8").split("\0")
-    login = dict(entry.split("=", 1) for entry in entries if entry)
-    missing = sorted(
-        name
-        for name, value in _environment_d().items()
-        if login.get(name) != value
-    )
-    assert not missing, f"login shell lacks or differs on: {missing}"
+
+    def read(*, login=False, script="source ~/.bashrc", **preset):
+        flags = ["-l"] if login else ["--noprofile", "--norc"]
+        command = 'env -0 > "$1"'
+        if not login:
+            command = f"{script}; {command}"
+        result = run_command(
+            ["bash", *flags, "-c", command, "bash", output],
+            env={"HOME": str(tmp_path), "PATH": os.environ["PATH"], **preset},
+            check=True,
+        )
+        # Output from a non-interactive .bashrc breaks scp, sftp and rsync.
+        assert login or not result.stdout
+        entries = output.read_text().split("\0")
+        return dict(entry.split("=", 1) for entry in entries if entry)
+
+    return read
 
 
-def test_bashrc_opt_outs_are_all_in_environment_d(tmp_path: Path):
+@pytest.mark.parametrize(
+    "login", [False, True], ids=["non-interactive", "login"]
+)
+def test_shell_gets_every_environment_d_opt_out(
+    shell_environment, environment_d, login
+):
+    assert environment_d, "environment.d declares no privacy opt-outs"
+    _assert_exports(environment_d, shell_environment(login=login))
+
+
+def test_bashrc_opt_outs_are_all_in_environment_d(
+    shell_environment, environment_d
+):
     # .bashrc sources /etc/bashrc first where it exists; subtract that too.
-    baseline = _bash(
-        tmp_path, "[[ -r /etc/bashrc ]] && source /etc/bashrc; env -0", {}
+    baseline = shell_environment(
+        script="[[ -r /etc/bashrc ]] && source /etc/bashrc"
     )
-    added = set(_sourced(tmp_path)) - set(baseline)
-    only_in_bashrc = sorted(added - set(_environment_d()))
-    assert not only_in_bashrc, (
-        f"exported by .bashrc but absent from environment.d: {only_in_bashrc}"
-    )
+    assert shell_environment().keys() - baseline.keys() <= environment_d.keys()
 
 
 @pytest.mark.skipif(
     not os.access(GENERATOR, os.X_OK),
     reason="systemd environment.d generator is not installed",
 )
-def test_systemd_generator_exports_the_environment_d_values(tmp_path: Path):
+def test_systemd_generator_exports_the_environment_d_values(
+    tmp_path, environment_d, run_command
+):
     config = tmp_path / "config" / "environment.d"
     config.mkdir(parents=True)
     shutil.copy(ENVIRONMENT_D, config / ENVIRONMENT_D.name)
@@ -152,25 +135,15 @@ def test_systemd_generator_exports_the_environment_d_values(tmp_path: Path):
         "XDG_CONFIG_HOME": str(tmp_path / "config"),
         "XDG_RUNTIME_DIR": str(runtime),
     }
-    result = subprocess.run(
-        [GENERATOR],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
+    result = run_command([GENERATOR], env=env, check=True)
     generated = dict(
         line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
     )
     expected = {
-        **_environment_d(),
+        **environment_d,
         "SSH_AUTH_SOCK": f"{runtime}/ssh-agent.socket",
     }
-    differs = sorted(
-        name for name, value in expected.items() if generated.get(name) != value
-    )
-    assert not differs, f"systemd --user would not get: {differs}"
+    _assert_exports(expected, generated)
 
 
 def test_presence_defaults_include_the_claude_code_opt_outs():
@@ -180,32 +153,36 @@ def test_presence_defaults_include_the_claude_code_opt_outs():
 
 
 @pytest.mark.parametrize("name", PRESENCE_VARIABLES)
-def test_empty_presence_variable_stays_an_opt_in(tmp_path: Path, name: str):
-    sourced = _sourced(tmp_path, {name: ""})
+def test_empty_presence_variable_stays_an_opt_in(shell_environment, name: str):
+    sourced = shell_environment(**{name: ""})
     assert sourced.get(name) == "", f"{name} was overwritten"
 
 
-def test_explicit_value_wins_over_the_default(tmp_path: Path):
-    sourced = _sourced(tmp_path, {"GH_TELEMETRY": "log"})
+def test_explicit_value_wins_over_the_default(shell_environment):
+    sourced = shell_environment(GH_TELEMETRY="log")
     assert sourced.get("GH_TELEMETRY") == "log"
 
 
 @pytest.mark.parametrize("name", sorted(STRICT_VALUES))
-def test_strictly_parsed_values_use_an_accepted_form(name: str):
-    assert _environment_d()[name] in STRICT_VALUES[name]
+def test_strictly_parsed_values_use_an_accepted_form(environment_d, name: str):
+    assert environment_d[name] in STRICT_VALUES[name]
 
 
-def test_nonessential_traffic_switch_stays_unset(tmp_path: Path):
+def test_nonessential_traffic_switch_stays_unset(
+    shell_environment, environment_d
+):
     # It would also turn off Remote Control and artifacts; the narrower
     # variables above already cover telemetry, reports, surveys and updates.
     name = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
-    assert name not in _environment_d()
-    assert name not in _sourced(tmp_path)
+    assert name not in environment_d
+    assert name not in shell_environment()
 
 
 @pytest.mark.skipif(not shutil.which("tombi"), reason="Optional tombi probe")
 @pytest.mark.parametrize("valid", [True, False], ids=["managed", "invalid"])
-def test_local_tombi_probe_reads_the_offline_value(tmp_path: Path, valid: bool):
+def test_local_tombi_probe_reads_the_offline_value(
+    tmp_path, run_command, environment_d, valid
+):
     document = tmp_path / "probe.toml"
     document.write_text('key = "value"\n', encoding="utf-8")
     env = {
@@ -213,15 +190,9 @@ def test_local_tombi_probe_reads_the_offline_value(tmp_path: Path, valid: bool):
         "PATH": os.environ["PATH"],
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
         "XDG_CONFIG_HOME": str(tmp_path / "config"),
-        "TOMBI_OFFLINE": _environment_d()["TOMBI_OFFLINE"] if valid else "1",
+        "TOMBI_OFFLINE": environment_d["TOMBI_OFFLINE"] if valid else "1",
     }
-    result = subprocess.run(
-        ["tombi", "lint", str(document)],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
+    result = run_command(
+        ["tombi", "lint", str(document)], cwd=tmp_path, env=env
     )
     assert (result.returncode == 0) is valid, result.stderr

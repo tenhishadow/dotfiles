@@ -56,12 +56,10 @@ def test_frozen_hook_spacing_preserves_other_content_and_is_idempotent(
 
 
 def test_failed_native_hook_update_is_reported_before_normalizing(
-    tmp_path, monkeypatch, capsys, run_command
+    tmp_path, monkeypatch, capsys, git
 ):
     monkeypatch.setenv("PRE_COMMIT_HOME", str(tmp_path / "cache"))
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    run_command(["git", "init", "--quiet", str(tmp_path)], check=True)
+    git(tmp_path, "init", "--quiet")
     path = tmp_path / ".pre-commit-config.yaml"
     original = f"repos: invalid\nrev: {'a' * 40}  # frozen: v1.2.3\n"
     path.write_text(original, encoding="utf-8")
