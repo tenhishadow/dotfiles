@@ -6,10 +6,10 @@ the control this repository applies, the evidence behind the row and the
 remaining risk. `docs/privacy-policy-surfaces.md` describes the managed
 surfaces in detail.
 
-The manifest has 206 entries. Two of them are templates that
+The manifest has 208 entries. Two of them are templates that
 `roles/system/vars/archlinux.yml` resolves: `system_cron_package` to `cronie`
 and `system_nodejs_package` to `nodejs-lts-krypton`. A plain name match against
-the package database therefore finds only 204. The Reviewed column holds the
+the package database therefore finds only 206. The Reviewed column holds the
 Arch Linux repository release checked on 2026-12-20; it records the review and
 pins nothing. `.test/test_privacy_package_review.py` fails when this list and
 the manifest diverge, so a new package needs a reviewed row.
@@ -214,9 +214,11 @@ code paths stay quiet.
 | `shellcheck` | 0.12.0-6 | extra | none | not needed | bin | none |
 | `kitty` | 0.51.1-1 | extra | none | managed: `update_check_interval 0` | src | Update checks exist only in kitty's own frozen builds. |
 | `xclip` | 0.13-6 | extra | none | not needed | bin | none |
+| `wl-clipboard` | 1:2.3.0-1 | extra | none | not needed | bin | none |
 | `github-cli` | 2.108.0-1 | extra | background | managed: `GH_TELEMETRY=false`, `GH_NO_UPDATE_NOTIFIER`, `GH_NO_EXTENSION_UPDATE_NOTIFIER` | doc, run, test | Processes without the shell or session environment use the defaults. |
 | `git` | 2.56.1-1 | extra | on request | not needed | pkg | Background fetch only after `git maintenance start`. |
 | `git-delta` | 0.25.0-1 | extra | none | not needed | bin, run | none |
+| `git-lfs` | 3.8.1-1 | extra | on request | not needed | pkg, bin | Contacts the LFS server of a repository that uses LFS and the storage hosts that server names. |
 | `aws-cli` | 1.46.1-1 | extra | on request | none managed; `AWS_EC2_METADATA_DISABLED` breaks instance roles | src, run | Without credentials, lookup probes the link-local metadata address. |
 | `just` | 1.59.0-1 | extra | none | not needed | bin, run | none |
 | `pre-commit` | 4.7.0-1 | extra | on request | not needed | src | Hook environments download on first use. |

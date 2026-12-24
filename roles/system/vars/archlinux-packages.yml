@@ -142,9 +142,11 @@ system_packages:
   - shellcheck
   - kitty # term
   - xclip # command line interface to X selections (clipboard)
+  - wl-clipboard # command line interface to the Wayland clipboard
   - github-cli # github cli <3
   - git
   - git-delta
+  - git-lfs # .gitconfig sets it as a required filter
   - aws-cli
   - just
   - pre-commit # https://pre-commit.com/#usage
