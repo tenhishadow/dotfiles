@@ -17,16 +17,15 @@ Core defaults:
 | `dotfiles_home` | Destination home directory, normally `ansible_facts.user_dir`. |
 | `dotfiles_location` | Repository payload directory used as the symlink source root. |
 | `dotfiles_owner` / `dotfiles_group` | Owner and group for created user directories. |
-| `dotfiles_directory_mode` | Mode for automatically created user directories. |
+| `dotfiles_directory_mode` | Mode enforced on parent directories of managed files, including existing ones, and the default for extra directories. |
 | `dotfiles_mapping` | Managed symlink declarations. |
 | `dotfiles_legacy_directory_links` | Exact repository-owned directory links migrated before file linking. |
 | `dotfiles_baseline_files` | Copy-once files that applications or hosts may mutate. |
 | `dotfiles_directories` | Extra directories not implied by mapping destinations. |
 | `dotfiles_cleanup_paths` | Narrow legacy paths removed by the role. |
-| `dotfiles_nvim_restore_cron_enabled` | Explicit opt-in for the Neovim restore cron job. |
-| `dotfiles_nvim_state_dir` | User-owned state directory for Neovim cron logs and lock file. |
-| `dotfiles_cron_path` | Explicit PATH used by managed cron commands. |
-| `dotfiles_nvim_restore_cron_job` | Headless Neovim lazy restore command. |
+| `dotfiles_adopt_paths` | Exact existing paths renamed to `*.before-dotfiles` instead of stopping the run. |
+| `dotfiles_nvim_restore_timer_enabled` | Enable daily restore under the user systemd manager. |
+| `dotfiles_legacy_cron_names` | Exact Ansible cron entries to retire. |
 
 Each mapping item uses a compact model:
 
@@ -55,6 +54,21 @@ role removes only symlinks whose normalized targets are beneath
 `dotfiles_location`; it preserves user-owned symlinks, regular files, and
 directories so applying this host inventory on another account cannot erase
 unrelated local data.
+
+`tasks/plan.yml` decides the action for every destination, each of its parent
+directories, legacy links, and cleanup paths before the first write. Its action
+table is the ownership contract: only symlinks into `dotfiles_location` are
+replaced or removed, and anything else in the way is a conflict that stops the
+run. A parent directory linked to `dotfiles_location` or below it and a path that
+belongs to another user are conflicts too. List a path in `dotfiles_adopt_paths`
+to keep a copy instead; see
+[Existing Files](../../docs/adoption.md#existing-files).
+
+A managed link has to name its payload directly. One that reaches the payload
+through another path is replaced, because it would break once that path goes. Two
+managed paths that a linked directory leads to the same file are a conflict, and
+a cleanup path that leads to a managed file is skipped.
+
 Public role variables use the `dotfiles_` prefix; loop variables and registered
 facts are also role-prefixed to keep validation output clear.
 
@@ -104,43 +118,48 @@ installed. npm uses `audit=false` as a privacy-first default; run `npm audit`
 explicitly in project workflows when needed.
 
 Review `inventory/host_vars/this_host/dotfiles.yml` before applying on another
-account because the role can replace managed destinations with symlinks.
+account.
 
 ## Neovim Restore
 
-The Neovim restore cron command is opt-in and is scheduled only when `crontab`,
-`flock`, and Neovim are executable at the declared paths. If the feature is
-disabled or its runtime dependencies disappear, the role removes its cron
-entry whenever `crontab` is available.
+The host inventory enables `dotfiles-nvim-restore.timer`. The user role
+links both units and the enablement link under `timers.target.wants`. When the
+user manager is available, apply reloads the units and starts the timer.
+Otherwise the next login activates it. A missed daily run can start then.
+An alternate `dotfiles_home` only stages files and leaves the session alone.
 
-The command sets `NVIM_DOTFILES_RESTORE=1` before Neovim startup and runs
-`config.restore`. It restores enabled Git plugins to the exact commits in
-`lazy-lock.json`, including missing plugins and checkouts that have drifted.
-The canonical lockfile remains read-only to this operation: Lazy receives a
-temporary writable snapshot, and immutable commit specs determine the restore
-targets. The command verifies the resulting checkout commits and exits with a
-nonzero status for missing or malformed pins, plugin task failures, or commit
-mismatches. It does not run plugin cleanup.
+The oneshot service runs only when `/usr/bin/nvim` is executable. It sets
+`NVIM_DOTFILES_RESTORE=1` and `NVIM_USE_MASON=off`, has a 15-minute timeout
+and writes to the user journal. Systemd serializes activations of this unit.
+Inspect the timer and the last run with
 
-The job keeps Mason disabled with `NVIM_USE_MASON=off`, creates its state
-directory before opening the log, and uses `flock` to prevent overlapping runs.
-Plugin upgrades belong to the reviewed
+```bash
+systemctl --user status dotfiles-nvim-restore.timer
+journalctl --user -u dotfiles-nvim-restore.service -n 50
+```
+
+Set `dotfiles_nvim_restore_timer_enabled: false` and reapply to remove the
+enablement link and stop the timer in a running session. The units stay linked.
+The role retires the named legacy jobs when crontab is installed. It preserves
+unrelated entries and leaves the system cron service unchanged.
+
+`config.restore` validates one snapshot of `lazy-lock.json` before startup.
+It fetches missing or drifted Git plugins, retries builds at verified pins
+and checks the resulting commits. Missing pins, invalid specs, reported task
+errors and commit mismatches fail the service. Restore never prunes plugins
+or rewrites the linked lockfile. Upgrades belong to the
 [dependency update workflow](../../docs/dependency-updates.md).
 
 ## Role Flow
 
 The role keeps the default install path deterministic:
 
-1. Validate role variables and mapping entries.
-2. Verify every linked and baseline payload exists under `dotfiles_location`.
-3. Remove only declared repository-owned legacy directory links.
+1. Validate role variables, mapping entries, and every payload source.
+2. Classify every destination and stop with the full list of conflicts.
+3. Rename adopted paths, then remove repository-owned legacy and cleanup links.
 4. Create extra and managed-file parent directories, then link payloads.
 5. Migrate repository-linked baselines, then seed missing baseline files.
-6. Remove explicit legacy cleanup symlinks.
-7. Detect cron and Neovim restore capabilities.
-8. Reconcile the Neovim cron entry and remove legacy cron entries whenever
-   `crontab` is available.
-9. Remove the legacy PAM environment file.
+6. Reconcile the user timer and retire named cron jobs.
 
 ## Validation
 

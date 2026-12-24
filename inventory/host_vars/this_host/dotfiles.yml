@@ -1,5 +1,5 @@
 ---
-dotfiles_nvim_restore_cron_enabled: true
+dotfiles_nvim_restore_timer_enabled: true
 
 dotfiles_directories:
   - path: "{{ dotfiles_bashrc_dir }}"
@@ -11,6 +11,12 @@ dotfiles_legacy_directory_links:
     dest: "{{ dotfiles_home }}/.agents/skills/ponytail"
 
 dotfiles_mapping:
+  - name: nvim_restore_service
+    payload: .config/systemd/user/dotfiles-nvim-restore.service
+    dest: "{{ dotfiles_config_dir }}/systemd/user/dotfiles-nvim-restore.service"
+  - name: nvim_restore_timer
+    payload: .config/systemd/user/dotfiles-nvim-restore.timer
+    dest: "{{ dotfiles_config_dir }}/systemd/user/dotfiles-nvim-restore.timer"
   - name: bashrc
     payload: .bashrc
     dest: "{{ dotfiles_home }}/.bashrc"
@@ -224,6 +230,8 @@ dotfiles_baseline_files:
     mode: "0600"
 
 dotfiles_cleanup_paths:
+  # Linked by early revisions; pam_env no longer reads the file by default.
+  - "{{ dotfiles_home }}/.pam_environment"
   - "{{ dotfiles_config_dir }}/nvim/init.vim"
   - "{{ dotfiles_home }}/.nvim"
   # Removed duplicate of gruvbox_dark.conf; drop the stale symlink on upgrade.

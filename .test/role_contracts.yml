@@ -7,113 +7,45 @@
     - ../roles/system/vars/archlinux.yml
     - ../roles/system/vars/archlinux-packages.yml
   tasks:
-    - name: Contract Tests | Set cleanup rejection result
-      ansible.builtin.set_fact:
-        contract_tests_cleanup_rejected: false
+    - name: Contract Tests | Run invalid dotfiles cases
+      ansible.builtin.include_tasks: dotfiles_validation.yml
+      loop:
+        - name: cleanup outside home
+          cleanup: [/etc/dotfiles-contract-escape]
+          error: Invalid dotfiles cleanup path
+        - name: nested mappings
+          links:
+            - &parent
+              name: parent
+              payload: .bashrc
+              dest: "{{ ansible_facts.user_dir }}/.contract-parent"
+            - &child
+              name: child
+              payload: .bashrc
+              dest: "{{ ansible_facts.user_dir }}/.contract-parent/child"
+          error: Overlapping dotfiles destination
+        - name: nested baseline
+          links: [*parent]
+          seeds: [*child]
+          error: Overlapping dotfiles destination
+        - name: legacy link outside home
+          legacy:
+            - name: escaped
+              payload: .config
+              dest: /etc/escaped
+          error: Invalid dotfiles mapping
+        - name: timer without service
+          timer: true
+          links:
+            - name: timer
+              payload: .config/systemd/user/dotfiles-nvim-restore.timer
+              dest: "{{ ansible_facts.user_dir }}/.config/systemd/user/dotfiles-nvim-restore.timer"
+          error: Restore requires both user units
+      loop_control:
+        loop_var: contract_tests_case
+        label: "{{ contract_tests_case.name }}"
 
-    - name: Contract Tests | Run dotfiles validation tasks
-      block:
-        - name: Contract Tests | Include dotfiles validation tasks
-          ansible.builtin.include_role:
-            name: dotfiles
-            tasks_from: validate
-          vars:
-            dotfiles_cleanup_paths:
-              - /etc/dotfiles-contract-escape
-      rescue:
-        - name: Contract Tests | Set cleanup rejection result
-          ansible.builtin.set_fact:
-            contract_tests_cleanup_rejected: >-
-              {{
-                'Invalid dotfiles cleanup path:'
-                in (ansible_failed_result | string)
-              }}
-
-    - name: Contract Tests | Verify cleanup rejection
-      ansible.builtin.assert:
-        that:
-          - contract_tests_cleanup_rejected | bool
-        fail_msg: "dotfiles cleanup accepted a path outside dotfiles_home."
-        quiet: true
-
-    - name: Contract Tests | Set mapping rejection result
-      ansible.builtin.set_fact:
-        contract_tests_mapping_rejected: false
-
-    - name: Contract Tests | Run overlapping mapping validation
-      block:
-        - name: Contract Tests | Include dotfiles validation tasks
-          ansible.builtin.include_role:
-            name: dotfiles
-            tasks_from: validate
-          vars:
-            dotfiles_mapping:
-              - name: parent
-                payload: .bashrc
-                dest: "{{ dotfiles_home }}/.contract-parent"
-              - name: child
-                payload: .bashrc
-                dest: "{{ dotfiles_home }}/.contract-parent/child"
-            dotfiles_cleanup_paths: []
-      rescue:
-        - name: Contract Tests | Set mapping rejection result
-          ansible.builtin.set_fact:
-            contract_tests_mapping_rejected: >-
-              {{
-                'Overlapping dotfiles destination:'
-                in (ansible_failed_result | string)
-              }}
-
-    - name: Contract Tests | Verify mapping rejection
-      ansible.builtin.assert:
-        that:
-          - contract_tests_mapping_rejected | bool
-        fail_msg: "dotfiles validation accepted overlapping destinations."
-        quiet: true
-
-    - name: Contract Tests | Set mixed destination rejection result
-      ansible.builtin.set_fact:
-        contract_tests_mixed_destination_rejected: false
-
-    - name: Contract Tests | Run mixed destination validation
-      block:
-        - name: Contract Tests | Include dotfiles validation tasks
-          ansible.builtin.include_role:
-            name: dotfiles
-            tasks_from: validate
-          vars:
-            dotfiles_mapping:
-              - name: parent
-                payload: .bashrc
-                dest: "{{ dotfiles_home }}/.contract-parent"
-            dotfiles_baseline_files:
-              - name: child
-                payload: .config/htop/htoprc
-                dest: "{{ dotfiles_home }}/.contract-parent/child"
-            dotfiles_cleanup_paths: []
-      rescue:
-        - name: Contract Tests | Set mixed destination rejection result
-          ansible.builtin.set_fact:
-            contract_tests_mixed_destination_rejected: >-
-              {{
-                'Overlapping dotfiles destination:'
-                in (ansible_failed_result | string)
-              }}
-
-    - name: Contract Tests | Verify mixed destination rejection
-      ansible.builtin.assert:
-        that:
-          - contract_tests_mixed_destination_rejected | bool
-        fail_msg: >-
-          dotfiles validation accepted overlapping mapping and baseline
-          destinations.
-        quiet: true
-
-    - name: Contract Tests | Set policy rejection result
-      ansible.builtin.set_fact:
-        contract_tests_policy_rejected: false
-
-    - name: Contract Tests | Run browser policy validation tasks
+    - name: Contract Tests | Run invalid browser policy validation
       block:
         - name: Contract Tests | Include browser policy validation tasks
           ansible.builtin.include_role:
@@ -124,21 +56,14 @@
               - name: traversal
                 policy_dir: /etc/chromium/policies/managed
                 policy_filename: ../escape.json
+        - name: Contract Tests | Reject accepted policy traversal
+          ansible.builtin.fail:
+            msg: The policy role accepted a non-basename filename.
       rescue:
-        - name: Contract Tests | Set policy rejection result
-          ansible.builtin.set_fact:
-            contract_tests_policy_rejected: >-
-              {{
-                'Invalid Chromium target:'
-                in (ansible_failed_result | string)
-              }}
-
-    - name: Contract Tests | Verify policy rejection
-      ansible.builtin.assert:
-        that:
-          - contract_tests_policy_rejected | bool
-        fail_msg: "browser policy validation accepted a non-basename filename."
-        quiet: true
+        - name: Contract Tests | Verify policy rejection
+          ansible.builtin.assert:
+            that: "'Invalid Chromium target:' in (ansible_failed_result | string)"
+            quiet: true
 
     - name: Contract Tests | Run time backend cases
       ansible.builtin.include_tasks: system/time_backend_contract.yml

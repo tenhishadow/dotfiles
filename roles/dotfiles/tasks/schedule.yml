@@ -1,0 +1,28 @@
+---
+# The wants link takes effect at login even without a running user manager.
+# Reload on apply because git can change a unit behind an unchanged symlink.
+- name: Dotfiles | Reconcile Neovim restore timer
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ dotfiles_timer }}"
+    daemon_reload: true
+    state: "{{ dotfiles_nvim_restore_timer_enabled | ternary('started', 'stopped') }}"
+  when:
+    - dotfiles_timer_managed
+    - not ansible_check_mode
+    - "'plan' not in ansible_run_tags"
+    - ansible_facts.service_mgr | default('') == 'systemd'
+    - "'container' not in ansible_facts.virtualization_tech_guest | default([])"
+    - lookup('ansible.builtin.env', 'CI') | lower in ['', '0', 'false', 'no', 'off']
+    - (ansible_facts.env.XDG_RUNTIME_DIR | default('') ~ '/bus') is exists
+
+- name: Dotfiles | Remove legacy cron jobs
+  ansible.builtin.cron:
+    state: absent
+    name: "{{ dotfiles_cron_name }}"
+  loop: "{{ dotfiles_legacy_cron_names }}"
+  loop_control:
+    loop_var: dotfiles_cron_name
+  register: dotfiles_legacy_cron
+  check_mode: "{{ ansible_check_mode or 'plan' in ansible_run_tags }}"
+  when: dotfiles_crontab_path is file

@@ -1,167 +1,64 @@
 ---
-- name: Dotfiles | Validate inputs
-  ansible.builtin.include_tasks:
+- name: Dotfiles | Run validation tasks
+  ansible.builtin.import_tasks:
     file: validate.yml
-
-- name: Dotfiles | Check mapping payload sources
-  ansible.builtin.stat:
-    path: "{{ dotfiles_location }}/{{ dotfiles_payload.payload }}"
-  loop: "{{ dotfiles_mapping }}"
-  loop_control:
-    loop_var: dotfiles_payload
-    label: "{{ dotfiles_location }}/{{ dotfiles_payload.payload }}"
-  register: dotfiles_mapping_payload_stats
-  changed_when: false
   tags:
-    - configs
+    - always
 
-- name: Dotfiles | Validate mapping payload sources
-  ansible.builtin.assert:
-    that:
-      - dotfiles_payload_stat.stat.exists
-    fail_msg: >-
-      Missing dotfiles payload source:
-      {{ dotfiles_location }}/{{ dotfiles_payload_stat.dotfiles_payload.payload }}
-    quiet: true
-  loop: "{{ dotfiles_mapping_payload_stats.results }}"
-  loop_control:
-    loop_var: dotfiles_payload_stat
-    label: "{{ dotfiles_location }}/{{ dotfiles_payload_stat.dotfiles_payload.payload }}"
-  tags:
-    - configs
+- name: Dotfiles | Run plan tasks
+  ansible.builtin.import_tasks:
+    file: plan.yml
+  tags: [configs, plan]
 
-- name: Dotfiles | Check baseline payload sources
-  ansible.builtin.stat:
-    path: "{{ dotfiles_location }}/{{ dotfiles_baseline_payload.payload }}"
-    follow: false
-  loop: "{{ dotfiles_baseline_files }}"
-  loop_control:
-    loop_var: dotfiles_baseline_payload
-    label: "{{ dotfiles_location }}/{{ dotfiles_baseline_payload.payload }}"
-  register: dotfiles_baseline_payload_stats
-  changed_when: false
-  tags:
-    - configs
-
-- name: Dotfiles | Validate baseline payload sources
-  ansible.builtin.assert:
-    that:
-      - dotfiles_baseline_payload_stat.stat.exists
-      - dotfiles_baseline_payload_stat.stat.isreg
-      - not dotfiles_baseline_payload_stat.stat.islnk
-    fail_msg: >-
-      Baseline payload source must be a regular repository file:
-      {{ dotfiles_location }}/{{
-        dotfiles_baseline_payload_stat.dotfiles_baseline_payload.payload
+- name: Dotfiles | Refuse conflicting destinations
+  ansible.builtin.fail:
+    msg: >-
+      Refusing to replace {{ dotfiles_conflict.path }}
+      ({{ dotfiles_conflict.found }}). {{
+        'A linked directory leads two managed paths there. Replace that link'
+          ~ ' with a directory, or manage only one of the paths.'
+        if dotfiles_conflict.found == 'managed under another name'
+        else 'Its backup ' ~ dotfiles_conflict.backup ~ ' already exists or is managed itself.'
+        if dotfiles_conflict.path in dotfiles_adopt_paths
+        else 'Move it away, or list it in dotfiles_adopt_paths to keep it as '
+          ~ dotfiles_conflict.backup ~ '.'
       }}
-    quiet: true
-  loop: "{{ dotfiles_baseline_payload_stats.results }}"
+  loop: "{{ dotfiles_plan | selectattr('action', 'equalto', 'conflict') | list }}"
   loop_control:
-    loop_var: dotfiles_baseline_payload_stat
-    label: >-
-      {{ dotfiles_location }}/{{
-        dotfiles_baseline_payload_stat.dotfiles_baseline_payload.payload
-      }}
+    loop_var: dotfiles_conflict
+    label: "{{ dotfiles_conflict.path }}"
   tags:
     - configs
 
-- name: Dotfiles | Check legacy directory payloads
-  ansible.builtin.stat:
-    path: "{{ dotfiles_location }}/{{ dotfiles_legacy_link.payload }}"
-    follow: false
-  loop: "{{ dotfiles_legacy_directory_links }}"
+- name: Dotfiles | Move adopted paths aside
+  ansible.builtin.command:
+    argv:
+      - mv
+      - -n
+      - --
+      - "{{ dotfiles_adopted.path }}"
+      - "{{ dotfiles_adopted.backup }}"
+    expand_argument_vars: false
+    creates: "{{ dotfiles_adopted.backup }}"
+  loop: "{{ dotfiles_plan | selectattr('action', 'equalto', 'adopt') | list }}"
   loop_control:
-    loop_var: dotfiles_legacy_link
-    label: "{{ dotfiles_location }}/{{ dotfiles_legacy_link.payload }}"
-  register: dotfiles_legacy_directory_payload_stats
-  changed_when: false
+    loop_var: dotfiles_adopted
+    label: "{{ dotfiles_adopted.path }}"
   tags:
     - configs
 
-- name: Dotfiles | Validate legacy directory payloads
-  ansible.builtin.assert:
-    that:
-      - dotfiles_legacy_payload_stat.stat.exists
-      - dotfiles_legacy_payload_stat.stat.isdir
-      - not dotfiles_legacy_payload_stat.stat.islnk
-    fail_msg: >-
-      Legacy directory payload must be a repository directory:
-      {{ dotfiles_location }}/{{ dotfiles_legacy_link.payload }}
-    quiet: true
-  vars:
-    dotfiles_legacy_link: "{{ dotfiles_legacy_payload_stat.dotfiles_legacy_link }}"
-  loop: "{{ dotfiles_legacy_directory_payload_stats.results }}"
-  loop_control:
-    loop_var: dotfiles_legacy_payload_stat
-    label: >-
-      {{ dotfiles_location }}/{{
-        dotfiles_legacy_payload_stat.dotfiles_legacy_link.payload
-      }}
-  tags:
-    - configs
-
-- name: Dotfiles | Inspect legacy directory links
-  ansible.builtin.stat:
-    path: "{{ dotfiles_legacy_link.dest }}"
-    follow: false
-  loop: "{{ dotfiles_legacy_directory_links }}"
-  loop_control:
-    loop_var: dotfiles_legacy_link
-    label: "{{ dotfiles_legacy_link.dest }}"
-  register: dotfiles_legacy_directory_link_stats
-  changed_when: false
-  tags:
-    - configs
-
-- name: Dotfiles | Validate legacy directory link targets
-  ansible.builtin.assert:
-    that:
-      - >-
-        not (dotfiles_legacy_link_stat.stat.islnk | default(false))
-        or dotfiles_legacy_resolved_source == dotfiles_legacy_expected_source
-    fail_msg: >-
-      Refusing foreign legacy directory link:
-      {{ dotfiles_legacy_link.dest }}
-    quiet: true
-  vars:
-    dotfiles_legacy_link: "{{ dotfiles_legacy_link_stat.dotfiles_legacy_link }}"
-    dotfiles_legacy_raw_source: >-
-      {{ dotfiles_legacy_link_stat.stat.lnk_source | default('') }}
-    dotfiles_legacy_resolved_source: >-
-      {{
-        (
-          dotfiles_legacy_raw_source
-          if dotfiles_legacy_raw_source is regex('^/')
-          else [
-            dotfiles_legacy_link.dest | dirname,
-            dotfiles_legacy_raw_source
-          ] | path_join
-        ) | realpath
-      }}
-    dotfiles_legacy_expected_source: >-
-      {{
-        (dotfiles_location ~ '/' ~ dotfiles_legacy_link.payload)
-        | realpath
-      }}
-  loop: "{{ dotfiles_legacy_directory_link_stats.results }}"
-  loop_control:
-    loop_var: dotfiles_legacy_link_stat
-    label: "{{ dotfiles_legacy_link_stat.dotfiles_legacy_link.dest }}"
-  tags:
-    - configs
-
-- name: Dotfiles | Remove repository-owned legacy directory links
+- name: Dotfiles | Remove stale repository links
   ansible.builtin.file:
-    path: "{{ dotfiles_legacy_link_stat.dotfiles_legacy_link.dest }}"
+    path: "{{ dotfiles_stale_link.path }}"
     state: absent
-  loop: "{{ dotfiles_legacy_directory_link_stats.results }}"
+  loop: "{{ dotfiles_plan | selectattr('action', 'equalto', 'remove') | list }}"
   loop_control:
-    loop_var: dotfiles_legacy_link_stat
-    label: "{{ dotfiles_legacy_link_stat.dotfiles_legacy_link.dest }}"
-  when: dotfiles_legacy_link_stat.stat.islnk | default(false)
+    loop_var: dotfiles_stale_link
+    label: "{{ dotfiles_stale_link.path }}"
   tags:
     - configs
 
+# In check mode a path stays hidden behind whatever a real run moved away above.
 - name: Dotfiles | Ensure extra directories
   ansible.builtin.file:
     path: "{{ dotfiles_directory.path }}"
@@ -173,6 +70,7 @@
   loop_control:
     loop_var: dotfiles_directory
     label: "{{ dotfiles_directory.path }}"
+  when: not ansible_check_mode or dotfiles_directory.path not in dotfiles_hidden_paths
   tags:
     - configs
 
@@ -183,18 +81,11 @@
     mode: "{{ dotfiles_directory_mode }}"
     owner: "{{ dotfiles_owner }}"
     group: "{{ dotfiles_group }}"
-  loop: >-
-    {{
-      (dotfiles_mapping + dotfiles_baseline_files)
-      | map(attribute='dest')
-      | map('dirname')
-      | unique
-      | difference([dotfiles_home])
-      | list
-    }}
+  loop: "{{ dotfiles_parents }}"
   loop_control:
     loop_var: dotfiles_parent_dir
     label: "{{ dotfiles_parent_dir }}"
+  when: not ansible_check_mode or dotfiles_parent_dir not in dotfiles_hidden_paths
   tags:
     - configs
 
@@ -202,269 +93,84 @@
   ansible.builtin.file:
     src: "{{ dotfiles_location }}/{{ dotfiles_link.payload }}"
     dest: "{{ dotfiles_link.dest }}"
-    force: true
     state: link
-  loop: "{{ dotfiles_mapping }}"
+  loop: >-
+    {{
+      dotfiles_plan
+      | selectattr('kind', 'equalto', 'link')
+      | rejectattr('action', 'equalto', 'keep')
+      | list
+    }}
   loop_control:
     loop_var: dotfiles_link
     label: "{{ dotfiles_link.dest }}"
-  tags:
-    - configs
-
-- name: Dotfiles | Check baseline destinations
-  ansible.builtin.stat:
-    path: "{{ dotfiles_baseline_file.dest }}"
-    follow: false
-  loop: "{{ dotfiles_baseline_files }}"
-  loop_control:
-    loop_var: dotfiles_baseline_file
-    label: "{{ dotfiles_baseline_file.dest }}"
-  register: dotfiles_baseline_destination_stats
-  changed_when: false
-  tags:
-    - configs
-
-- name: Dotfiles | Initialize baseline destination metadata
-  ansible.builtin.set_fact:
-    dotfiles_baseline_destinations: []
-  changed_when: false
-  tags:
-    - configs
-
-- name: Dotfiles | Classify baseline destinations
-  ansible.builtin.set_fact:
-    dotfiles_baseline_destinations: >-
-      {{
-        dotfiles_baseline_destinations
-        + [
-          {
-            'file': dotfiles_baseline_result.dotfiles_baseline_file,
-            'stat': dotfiles_baseline_result.stat,
-            'is_legacy_symlink': (
-              dotfiles_baseline_result.stat.islnk | default(false)
-              and dotfiles_baseline_resolved_source
-              == dotfiles_baseline_payload_realpath
-            )
-          }
-        ]
-      }}
-  vars:
-    dotfiles_baseline_file: "{{ dotfiles_baseline_result.dotfiles_baseline_file }}"
-    dotfiles_baseline_raw_source: >-
-      {{ dotfiles_baseline_result.stat.lnk_source | default('') }}
-    dotfiles_baseline_resolved_source: >-
-      {{
-        (
-          dotfiles_baseline_raw_source
-          if dotfiles_baseline_raw_source is regex('^/')
-          else [
-            dotfiles_baseline_file.dest | dirname,
-            dotfiles_baseline_raw_source
-          ] | path_join
-        ) | realpath
-      }}
-    dotfiles_baseline_payload_realpath: >-
-      {{
-        (
-          dotfiles_location ~ '/'
-          ~ dotfiles_baseline_file.payload
-        ) | realpath
-      }}
-  loop: "{{ dotfiles_baseline_destination_stats.results }}"
-  loop_control:
-    loop_var: dotfiles_baseline_result
-    label: "{{ dotfiles_baseline_file.dest }}"
-  tags:
-    - configs
-
-- name: Dotfiles | Validate baseline destinations
-  ansible.builtin.assert:
-    that:
-      - >-
-        not (
-          dotfiles_baseline_destination.stat.exists | default(false)
-          or dotfiles_baseline_destination.stat.islnk | default(false)
-        )
-        or (
-          dotfiles_baseline_destination.stat.isreg | default(false)
-          and not (
-            dotfiles_baseline_destination.stat.islnk | default(false)
-          )
-        )
-        or (dotfiles_baseline_destination.is_legacy_symlink | bool)
-    fail_msg: >-
-      Refusing unsafe baseline destination:
-      {{ dotfiles_baseline_destination.file.dest }}
-    quiet: true
-  loop: "{{ dotfiles_baseline_destinations }}"
-  loop_control:
-    loop_var: dotfiles_baseline_destination
-    label: "{{ dotfiles_baseline_destination.file.dest }}"
+  when: not ansible_check_mode or not dotfiles_link.hidden
   tags:
     - configs
 
 - name: Dotfiles | Seed baseline files
   ansible.builtin.copy:
-    src: >-
-      {{ dotfiles_location }}/{{ dotfiles_baseline_destination.file.payload }}
-    dest: "{{ dotfiles_baseline_destination.file.dest }}"
-    force: "{{ dotfiles_baseline_destination.is_legacy_symlink | bool }}"
+    src: "{{ dotfiles_location }}/{{ dotfiles_baseline.payload }}"
+    dest: "{{ dotfiles_baseline.dest }}"
+    force: "{{ dotfiles_baseline.action == 'migrate' }}"
     follow: false
     owner: "{{ dotfiles_owner }}"
     group: "{{ dotfiles_group }}"
-    mode: "{{ dotfiles_baseline_destination.file.mode | default('0600') }}"
-  loop: "{{ dotfiles_baseline_destinations }}"
+    mode: "{{ dotfiles_baseline.mode | default('0600') }}"
+  loop: >-
+    {{
+      dotfiles_plan
+      | selectattr('kind', 'equalto', 'copy')
+      | rejectattr('action', 'equalto', 'keep')
+      | list
+    }}
   loop_control:
-    loop_var: dotfiles_baseline_destination
-    label: "{{ dotfiles_baseline_destination.file.dest }}"
-  when:
-    - >-
-      (
-        not (dotfiles_baseline_destination.stat.exists | default(false))
-        and not (dotfiles_baseline_destination.stat.islnk | default(false))
-      )
-      or (dotfiles_baseline_destination.is_legacy_symlink | bool)
+    loop_var: dotfiles_baseline
+    label: "{{ dotfiles_baseline.dest }}"
+  when: not ansible_check_mode or not dotfiles_baseline.hidden
   tags:
     - configs
 
 - name: Dotfiles | Enforce baseline file metadata
   ansible.builtin.file:
-    path: "{{ dotfiles_baseline_destination.file.dest }}"
+    path: "{{ dotfiles_baseline.dest }}"
     state: file
     owner: "{{ dotfiles_owner }}"
     group: "{{ dotfiles_group }}"
-    mode: "{{ dotfiles_baseline_destination.file.mode | default('0600') }}"
-  loop: "{{ dotfiles_baseline_destinations }}"
+    mode: "{{ dotfiles_baseline.mode | default('0600') }}"
+  loop: >-
+    {{
+      dotfiles_plan
+      | selectattr('kind', 'equalto', 'copy')
+      | selectattr('action', 'equalto', 'keep')
+      | list
+    }}
   loop_control:
-    loop_var: dotfiles_baseline_destination
-    label: "{{ dotfiles_baseline_destination.file.dest }}"
-  when:
-    - dotfiles_baseline_destination.stat.isreg | default(false)
-    - not (dotfiles_baseline_destination.stat.islnk | default(false))
+    loop_var: dotfiles_baseline
+    label: "{{ dotfiles_baseline.dest }}"
   tags:
     - configs
 
-- name: Dotfiles | Check legacy paths
-  ansible.builtin.stat:
-    path: "{{ dotfiles_cleanup_path }}"
-    follow: false
-  loop: "{{ dotfiles_cleanup_paths }}"
-  loop_control:
-    loop_var: dotfiles_cleanup_path
-    label: "{{ dotfiles_cleanup_path }}"
-  register: dotfiles_cleanup_stats
-  changed_when: false
-  tags:
-    - configs
+- name: Dotfiles | Run schedule tasks
+  ansible.builtin.import_tasks:
+    file: schedule.yml
+  when: dotfiles_home == ansible_facts.user_dir | default('')
+  tags: [configs, plan]
 
-- name: Dotfiles | Remove repository-linked legacy paths
-  ansible.builtin.file:
-    path: "{{ dotfiles_cleanup_result.dotfiles_cleanup_path }}"
-    state: absent
-  loop: "{{ dotfiles_cleanup_stats.results }}"
-  loop_control:
-    loop_var: dotfiles_cleanup_result
-    label: "{{ dotfiles_cleanup_result.dotfiles_cleanup_path }}"
-  when:
-    - dotfiles_cleanup_result.stat.islnk | default(false)
-    - >-
-      dotfiles_cleanup_resolved_source is regex(
-        '^' ~ (dotfiles_cleanup_repository_root | regex_escape) ~ '(/|$)'
-      )
+- name: Dotfiles | Write plan report
+  ansible.builtin.copy:
+    content: "{{ (dotfiles_plan + dotfiles_cron_plan) | to_json }}"
+    dest: "{{ dotfiles_plan_path }}"
+    mode: "0600"
   vars:
-    dotfiles_cleanup_repository_root: "{{ dotfiles_location | realpath }}"
-    dotfiles_cleanup_raw_source: >-
-      {{ dotfiles_cleanup_result.stat.lnk_source | default('') }}
-    dotfiles_cleanup_resolved_source: >-
-      {{
-        (
-          dotfiles_cleanup_raw_source
-          if dotfiles_cleanup_raw_source is regex('^/')
-          else [
-            dotfiles_cleanup_result.dotfiles_cleanup_path | dirname,
-            dotfiles_cleanup_raw_source
-          ] | path_join
-        ) | realpath
-      }}
-  tags:
-    - configs
-
-- name: Dotfiles | Check cron tool
-  ansible.builtin.stat:
-    path: "{{ dotfiles_crontab_path }}"
-  register: dotfiles_crontab_stat
-  changed_when: false
-
-- name: Dotfiles | Check Neovim restore tools
-  ansible.builtin.stat:
-    path: "{{ dotfiles_nvim_restore_tool_path }}"
-  loop:
-    - "{{ dotfiles_flock_path }}"
-    - "{{ dotfiles_nvim_path }}"
-  loop_control:
-    loop_var: dotfiles_nvim_restore_tool_path
-    label: "{{ dotfiles_nvim_restore_tool_path }}"
-  register: dotfiles_nvim_restore_tool_stats
-  changed_when: false
-
-- name: Dotfiles | Set cron capabilities
-  ansible.builtin.set_fact:
-    dotfiles_can_manage_cron: >-
-      {{
-        dotfiles_crontab_stat.stat.exists
-        and dotfiles_crontab_stat.stat.executable | default(false)
-      }}
-    dotfiles_can_schedule_nvim_restore_cron: >-
-      {{
-        dotfiles_nvim_restore_cron_enabled | bool
-        and dotfiles_crontab_stat.stat.exists
-        and dotfiles_crontab_stat.stat.executable | default(false)
-        and (
-          dotfiles_nvim_restore_tool_stats.results
-          | rejectattr('stat.executable', 'defined')
-          | list
-          | length == 0
-        )
-        and (
-          dotfiles_nvim_restore_tool_stats.results
-          | rejectattr('stat.executable')
-          | list
-          | length == 0
-        )
-      }}
-
-- name: Dotfiles | Ensure Neovim state directory
-  ansible.builtin.file:
-    path: "{{ dotfiles_nvim_state_dir }}"
-    state: directory
-    owner: "{{ dotfiles_owner }}"
-    group: "{{ dotfiles_group }}"
-    mode: "{{ dotfiles_directory_mode }}"
-  when:
-    - dotfiles_can_schedule_nvim_restore_cron | bool
-
-- name: Dotfiles | Schedule Neovim restore
-  ansible.builtin.cron:
-    state: >-
-      {{ dotfiles_can_schedule_nvim_restore_cron | ternary('present', 'absent') }}
-    name: "{{ dotfiles_nvim_restore_cron_name }}"
-    job: "{{ dotfiles_nvim_restore_cron_job }}"
-    special_time: daily
-  when:
-    - dotfiles_can_manage_cron | bool
-
-- name: Dotfiles | Remove legacy cron jobs
-  ansible.builtin.cron:
-    state: absent
-    name: "{{ dotfiles_cron_name }}"
-  loop: "{{ dotfiles_legacy_cron_names }}"
-  loop_control:
-    loop_var: dotfiles_cron_name
-    label: "{{ dotfiles_cron_name }}"
-  when:
-    - dotfiles_can_manage_cron | bool
-
-- name: Dotfiles | Remove legacy PAM environment
-  ansible.builtin.file:
-    path: "{{ dotfiles_pam_environment_path }}"
-    state: absent
+    dotfiles_cron_plan: >-
+      {%- set ns = namespace(plan=[]) -%}
+      {%- for result in dotfiles_legacy_cron.results | default([]) | selectattr('changed') -%}
+      {%-   set ns.plan = ns.plan + [{
+              'path': 'cron: ' ~ result.dotfiles_cron_name, 'action': 'remove', 'found': 'crontab',
+            }] -%}
+      {%- endfor -%}
+      {{ ns.plan }}
+  check_mode: false
+  when: dotfiles_plan_path is defined
+  tags: [plan]

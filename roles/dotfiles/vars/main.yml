@@ -1,0 +1,34 @@
+---
+# Treat the timer's enablement link like any other managed destination, even
+# offline. systemctl disable would also unlink the unit in the user directory.
+dotfiles_restore_unit: dotfiles-nvim-restore
+dotfiles_timer: "{{ dotfiles_restore_unit }}.timer"
+dotfiles_timer_link:
+  name: nvim_restore_schedule
+  payload: ".config/systemd/user/{{ dotfiles_timer }}"
+  dest: "{{ dotfiles_config_dir }}/systemd/user/timers.target.wants/{{ dotfiles_timer }}"
+dotfiles_links: >-
+  {{ dotfiles_mapping + ([dotfiles_timer_link] if dotfiles_nvim_restore_timer_enabled else []) }}
+dotfiles_cleanup: >-
+  {{ dotfiles_cleanup_paths + ([dotfiles_timer_link.dest]
+     if not dotfiles_nvim_restore_timer_enabled and dotfiles_timer_managed else []) }}
+dotfiles_timer_managed: >-
+  {%- set sources = dict(dotfiles_mapping | map(attribute='dest') | zip(dotfiles_mapping | map(attribute='payload'))) -%}
+  {%- set unit = '/systemd/user/' ~ dotfiles_restore_unit -%}
+  {{ sources.get(dotfiles_config_dir ~ unit ~ '.timer') == dotfiles_timer_link.payload
+     and sources.get(dotfiles_config_dir ~ unit ~ '.service') == '.config' ~ unit ~ '.service' }}
+dotfiles_destinations: "{{ (dotfiles_links + dotfiles_baseline_files) | map(attribute='dest') | list }}"
+dotfiles_parents: "{{ dotfiles_destinations | map('dirname') | unique | difference([dotfiles_home]) | sort }}"
+
+# Include ancestors to detect conflicts before creating any directories.
+dotfiles_plan_directories: >-
+  {%- set ns = namespace(paths=[]) -%}
+  {%- for path in dotfiles_parents + dotfiles_directories | map(attribute='path') | list -%}
+  {%-   set parts = path[(dotfiles_home | length) + 1 :].split('/') -%}
+  {%-   for depth in range(1, parts | length + 1) -%}
+  {%-     set ns.paths = ns.paths + [([dotfiles_home] + parts[:depth]) | join('/')] -%}
+  {%-   endfor -%}
+  {%- endfor -%}
+  {{ ns.paths | unique | sort }}
+
+dotfiles_hidden_paths: "{{ dotfiles_plan | selectattr('hidden') | map(attribute='path') | list }}"

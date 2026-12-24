@@ -1,0 +1,22 @@
+---
+- name: Contract Tests | Run dotfiles rejection case
+  block:
+    - name: Contract Tests | Include dotfiles validation tasks
+      ansible.builtin.include_role:
+        name: dotfiles
+        tasks_from: validate
+      vars:
+        dotfiles_mapping: "{{ contract_tests_case.links | default([]) }}"
+        dotfiles_baseline_files: "{{ contract_tests_case.seeds | default([]) }}"
+        dotfiles_legacy_directory_links: "{{ contract_tests_case.legacy | default([]) }}"
+        dotfiles_cleanup_paths: "{{ contract_tests_case.cleanup | default([]) }}"
+        dotfiles_nvim_restore_timer_enabled: "{{ contract_tests_case.timer | default(false) }}"
+        dotfiles_location: "{{ playbook_dir }}/../dotfiles"
+    - name: Contract Tests | Reject accepted invalid input
+      ansible.builtin.fail:
+        msg: "Unexpectedly accepted {{ contract_tests_case.name }}"
+  rescue:
+    - name: Contract Tests | Verify rejection reason
+      ansible.builtin.assert:
+        that: contract_tests_case.error in (ansible_failed_result | string)
+        quiet: true
