@@ -115,9 +115,9 @@ not a shell security boundary or a substitute for secret-handling rules.
 Review new or changed hooks with `/hooks` before trusting them.
 
 K9s is configured with `readOnly: true`, so the managed default is intentionally
-read-only. Git Delta is configured as the Git pager and assumes `delta` is
-installed. npm uses `audit=false` as a privacy-first default; run `npm audit`
-explicitly in project workflows when needed.
+read-only. Git Delta is the Git pager whenever `delta` is installed. npm uses
+`audit=false` as a privacy-first default; run `npm audit` explicitly in project
+workflows when needed.
 
 Review `inventory/host_vars/this_host/dotfiles.yml` before applying on another
 account.

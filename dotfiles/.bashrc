@@ -42,6 +42,9 @@ export TOMBI_OFFLINE="${TOMBI_OFFLINE:-true}"
 # If not running interactively, don't do anything
 [[ $- == *i* ]] || return
 
+# User binaries first: everything below looks for tools on PATH.
+PATH="${HOME}/.local/bin:${PATH}"
+
 ## History config
 ### don't put duplicate lines or lines starting with space in the history.
 HISTCONTROL="ignoreboth"
@@ -49,7 +52,7 @@ HISTSIZE="30000"
 HISTFILESIZE=${HISTSIZE}
 HISTTIMEFORMAT="%h %d %H:%M:%S >  "
 # Ensure synchronization between shells by appending history after each command
-PROMPT_COMMAND="history -a;$PROMPT_COMMAND"
+[[ ${PROMPT_COMMAND[*]} == *"history -a"* ]] || PROMPT_COMMAND="history -a;$PROMPT_COMMAND"
 ### append to the history file, don't overwrite it
 shopt -s histappend
 ### check the window size after each command and, if necessary, update the values of LINES and COLUMNS.
@@ -58,11 +61,13 @@ shopt -s promptvars
 
 ### Functions
 ___git_status() {
+  # The prompt colors its last line by $? after this substitution.
+  local exit_status=$?
   # check | git
   local git_dir
   git_dir=$(git rev-parse --git-dir 2>/dev/null)
   if [[ ! $(type -P git) || ! -d "$git_dir" ]]; then
-    return
+    return "$exit_status"
   fi
   # get branch
   local branch
@@ -74,7 +79,7 @@ ___git_status() {
   # get branch stats
   local stats=$(git rev-list --count --left-right "HEAD...@{upstream}" 2>/dev/null)
   local ahead behind
-  read -r behind ahead <<<"${stats}"
+  read -r ahead behind <<<"${stats}"
   local status_output=""
   local stashes=$(git stash list 2>/dev/null | awk 'END {print NR}')
   local conflicts=$(git diff --name-only --diff-filter=U 2>/dev/null | awk 'END {print NR}')
@@ -91,7 +96,8 @@ ___git_status() {
   ((untracked > 0)) && status_output+="?${untracked} "
 
   # make an output
-  printf "\e[100;96m[ %s %s ]\e[0m " "$status_output" "$branch"
+  printf "\e[96m[ %s %s ]\e[0m " "$status_output" "${branch:0:32}"
+  return "$exit_status"
 }
 
 # find and sort files by size in directory( current by default )
@@ -168,43 +174,36 @@ function poc() {
 }
 
 function change_git_remote_protocol() {
-  local origin_url=$(git remote get-url origin 2>/dev/null)
-  local status=$?
-  local protocol_type
-  local new_url
-
-  [[ $status -ne 0 ]] &&
-    echo "Failed to get git remote URL" &&
+  local url new_url
+  url=$(git remote get-url origin 2>/dev/null) || {
+    echo "Failed to get git remote URL"
     return 1
+  }
 
-  # check current proto
-  if [[ $origin_url =~ ^https:// ]]; then
-    protocol_type="https"
-  elif [[ $origin_url =~ ^git@ ]]; then
-    protocol_type="ssh"
-  else
-    echo "Unknown protocol type"
+  # Only these forms have one obvious counterpart. A remote with a port,
+  # credentials, or an ssh:// scheme stays as it is.
+  [[ $url =~ ^https://([A-Za-z0-9._-]+)/(.+)$ ||
+    $url =~ ^git@([A-Za-z0-9._-]+):([^/].*)$ ]] || {
+    echo "Unsupported remote URL; left unchanged"
     return 1
-  fi
+  }
 
   case $1 in
-  "ssh")
-    if [[ "$protocol_type" == "https" ]]; then
-      new_url=$(echo "$origin_url" | awk -F'/' '{print "git@"$3":"$4"/"$5}')
-      git remote set-url origin "$new_url"
-    fi
-    ;;
-  "https")
-    if [[ "$protocol_type" == "ssh" ]]; then
-      new_url=$(echo "$origin_url" | awk -F':' '{sub(/^git@/, "", $1); print "https://"$1"/"$2}')
-      git remote set-url origin "$new_url"
-    fi
-    ;;
+  "ssh") new_url="git@${BASH_REMATCH[1]}:${BASH_REMATCH[2]}" ;;
+  "https") new_url="https://${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" ;;
   *)
     echo "Invalid argument. Use 'ssh' or 'https'."
     return 1
     ;;
   esac
+  [[ $new_url == "$url" ]] || git remote set-url origin "$new_url"
+}
+
+# update from any directory; the ~/.bashrc link names the clone
+function dotfiles-update() {
+  local payload
+  [[ -L ~/.bashrc ]] && payload=$(readlink -f ~/.bashrc) &&
+    go-task --dir "${payload%/*}/.." update
 }
 
 # choose which top to exec
@@ -275,17 +274,20 @@ alias diff='diff --color=auto'
 alias ll='ls -l'
 alias wget='wget -c'
 alias aws-whereami='aws configure get region'
-alias open='xdg-open'
-alias copy='wl-copy'
-alias paste='wl-paste'
+[[ $(type -P xdg-open) ]] && alias open='xdg-open'
+# Clipboard of the graphical session under its macOS names; `paste` stays coreutils.
+if [[ -n "${WAYLAND_DISPLAY}" && $(type -P wl-copy) ]]; then
+  alias pbcopy='wl-copy' pbpaste='wl-paste'
+elif [[ -n "${DISPLAY}" && $(type -P xclip) ]]; then
+  alias pbcopy='xclip -selection clipboard' pbpaste='xclip -selection clipboard -o'
+fi
+[[ $(type -t pbcopy) ]] && alias copy='pbcopy'
 alias kube-temp='kubectl run -it --rm --image debian:trixie tmp-${RANDOM} -- bash'
 alias archupdate='yay -Syu --noconfirm; yay -Scc --noconfirm'
 alias arch-rekey='sudo pacman-key --refresh-keys'
-alias dotfiles-update='cd ~/.dotfiles/ && git pull --ff-only && go-task'
 alias tgfmt='terragrunt hcl format --non-interactive'
 alias tfmt='terraform fmt -recursive -diff'
-alias vim='nvim'
-alias vimdiff='nvim -d'
+[[ $(type -P nvim) ]] && alias vim='nvim' vimdiff='nvim -d'
 alias nmap-fast='sudo nmap -sS -p- -T5 -Pn'
 alias nmap-slow='sudo nmap -sS -p- -T0 -Pn'
 ## clear
@@ -306,12 +308,14 @@ function clear-nvim() {
 # Vars
 ## bash prompt
 if [[ -x $(type -P starship) ]]; then
-  eval "$(starship init bash)"
+  # A nested shell may inherit the hook names without their functions.
+  [[ $(type -t starship_precmd) && ${PROMPT_COMMAND[*]} == *starship_precmd* ]] ||
+    eval "$(starship init bash)"
 else
   PS1='$(___git_status)'                           # git status
   PS1+='\[\033[01;32m\]\u@\h\[\033[00m\] '         # green user@host
-  PS1+='\[\033[01;34m\]\w\[\033[00m\]'             # blue current working directory
-  PS1+='\n\[\033[01;$((31+!$?))m\]\$\[\033[00m\] ' # green/red (success/error) $/# (normal/root)
+  PS1+='\[\033[01;94m\]\w\[\033[00m\]'             # blue current working directory
+  PS1+='\n\[\033[01;$((91+!$?))m\]${?#0}\$\[\033[00m\] ' # green $, or red exit code and $ (# for root)
   PS1+='\[\e]0;\u@\h: \w\a\]'                      # terminal title: user@host: dir
 
   export PS1
@@ -320,8 +324,8 @@ fi
 ## colored GCC warnings and errors
 export GCC_COLORS='error=01;31:warning=01;35:note=01;36:caret=01;32:locus=01:quote=01'
 ## editor
-export EDITOR="nvim"
-export VISUAL="${EDITOR}"
+EDITOR="$(type -P nvim || type -P vim || echo vi)"
+export EDITOR VISUAL="${EDITOR}"
 # for git gpg
 GPG_TTY=$(tty)
 export GPG_TTY
@@ -355,12 +359,6 @@ RIPGREP_CONFIG_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/ripgrep/ripgreprc"
 [[ -r "${RIPGREP_CONFIG_PATH}" ]] && export RIPGREP_CONFIG_PATH
 
 # PATH extends
-## systemd user-binaries
-if [[ "${OSTYPE}" != darwin* ]]; then
-  [[ $(systemd-path user-binaries) ]] &&
-    PATH="$(systemd-path user-binaries):$PATH"
-fi
-
 ## rbenv
 [[ -x $(type -P rbenv) ]] &&
   eval "$(rbenv init -)"
@@ -368,8 +366,6 @@ fi
 ## go
 GOPATH="${HOME}/go" &&
   export GOPATH
-[[ ! -d "${GOPATH}" ]] &&
-  mkdir "${GOPATH}"
 PATH=$GOPATH/bin:$PATH
 
 ## google cloud
@@ -377,7 +373,8 @@ PATH=$GOPATH/bin:$PATH
   PATH="$PATH:/opt/google-cloud-cli/bin"
 
 ## direnv
-[[ -x $(type -P direnv) ]] &&
+[[ -x $(type -P direnv) &&
+  ! ($(type -t _direnv_hook) && ${PROMPT_COMMAND[*]} == *_direnv_hook*) ]] &&
   eval "$(direnv hook bash)"
 
 ###
@@ -407,8 +404,7 @@ if test -n "$KITTY_INSTALLATION_DIR" -a -e "$KITTY_INSTALLATION_DIR/shell-integr
 # END_KITTY_SHELL_INTEGRATION
 
 _dotfiles_load_checkov_completion() {
-  # shellcheck disable=SC1090
-  source <(register-python-argcomplete checkov)
+  eval "$(register-python-argcomplete checkov)"
   _python_argcomplete "$@"
 }
 
@@ -430,5 +426,11 @@ _dotfiles_load_go_task_completion() {
 [[ -x "${HOME}/.bashrc.d/.env" ]] &&
   source "${HOME}/.bashrc.d/.env"
 
-## final PATH export
-export PATH
+## final PATH export; nested shells and a repeated source add no duplicates
+unique_path=""
+IFS=: read -r -a path_entries <<<"${PATH}"
+for path_entry in "${path_entries[@]}"; do
+  [[ ":${unique_path}:" == *":${path_entry}:"* ]] || unique_path+="${unique_path:+:}${path_entry}"
+done
+export PATH="${unique_path}"
+unset unique_path path_entries path_entry
