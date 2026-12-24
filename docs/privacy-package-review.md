@@ -189,7 +189,7 @@ code paths stay quiet.
 | Package | Reviewed | Repo | Default network | Control | Check | Residual risk |
 | ------- | -------- | ---- | --------------- | ------- | ----- | ------------- |
 | `vim` | 9.2.1453-1 | extra | on request | not needed | src | Spell file download after confirmation; the managed `.vimrc` downloads vim-plug from GitHub when it is missing. |
-| `neovim` | 0.13.0-1 | extra | on request | managed: lazy.nvim update checker off | src, test | lazy.nvim installs missing plugins; the inventory's daily restore job fetches every plugin repository. |
+| `neovim` | 0.13.0-1 | extra | on request | managed: lazy.nvim update checker off | src, test | lazy.nvim installs missing plugins; the inventory's daily restore job fetches the plugins that are not at their pins. |
 | `python-pynvim` | 0.6.0-2 | extra | none | not needed | pkg, src | none found |
 | `tree-sitter-cli` | 0.26.9-1 | extra | on request | not needed | bin | `playground` loads CDN assets on explicit use. |
 | `code` | 1.138.0-2 | extra | background | system layer: `/etc/vscode/policy.json` | src, run, test | Open VSX query and an Electron request to `redirector.gvt1.com` at start; extensions keep their own telemetry. |

@@ -12,10 +12,7 @@ local function validate_plugins()
   end
 end
 
-function M.prepare()
-  local source = vim.fn.stdpath("config") .. "/lazy-lock.json"
-  local lines = vim.fn.readfile(source)
-  local pins = vim.json.decode(table.concat(lines, "\n"))
+function M.prepare(pins)
   assert(type(pins) == "table" and pins["lazy.nvim"], "Missing lazy.nvim restore pin")
 
   local spec = { { import = "plugins" } }
@@ -28,15 +25,6 @@ function M.prepare()
   end
   M.pins = pins
 
-  local lockfile = vim.fn.tempname()
-  assert(vim.fn.writefile(lines, lockfile) == 0, "Cannot create restore lock snapshot")
-  assert((vim.uv or vim.loop).fs_chmod(lockfile, 384)) -- 0600
-  vim.api.nvim_create_autocmd("VimLeavePre", {
-    once = true,
-    callback = function()
-      vim.fn.delete(lockfile)
-    end,
-  })
   vim.api.nvim_create_autocmd("User", {
     pattern = { "LazyPlugins", "LazyInstallPre", "LazyRestorePre" },
     callback = function()
@@ -47,34 +35,69 @@ function M.prepare()
       end
     end,
   })
-  return spec, lockfile
+  return spec
 end
 
-local function check_tasks()
+function M.check_tasks(operation)
   for name, plugin in pairs(require("lazy.core.config").plugins) do
     assert(plugin._.installed, "Plugin was not installed: " .. name)
     for _, task in ipairs(plugin._.tasks or {}) do
-      assert(not task:has_errors(), "Plugin restore failed: " .. name .. " (" .. task.name .. ")")
+      assert(not task:has_errors(), "Plugin " .. operation .. " failed: " .. name .. " (" .. task.name .. ")")
     end
   end
+end
+
+local function is_pinned(plugin)
+  local commit = vim.fn.system({ "git", "-C", plugin.dir, "rev-parse", "HEAD" })
+  return vim.v.shell_error == 0 and vim.trim(commit) == M.pins[plugin.name].commit
+end
+
+-- A pinned commit does not prove that its tracked files are in place. Lazy
+-- regenerates doc/tags, and rename detection may fetch from a partial clone.
+local function is_clean(plugin)
+  local changes = vim.fn.system({
+    "git",
+    "-C",
+    plugin.dir,
+    "status",
+    "--porcelain",
+    "--untracked-files=no",
+    "--no-renames",
+    "--",
+    ":(exclude)doc/tags",
+  })
+  return vim.v.shell_error == 0 and changes == ""
 end
 
 function M.run()
   local ok, err = xpcall(function()
     assert(M.pins, "Pinned restore requires NVIM_DOTFILES_RESTORE=1 and successful startup")
     validate_plugins()
-    check_tasks()
 
-    -- Missing-plugin installation can rewrite Lazy's snapshot with existing
-    -- checkout drift. Use the immutable commit specs instead of that snapshot.
-    require("lazy").restore({ wait = true, show = false, lockfile = false })
-    check_tasks()
-
-    for name, plugin in pairs(require("lazy.core.config").plugins) do
-      if plugin.url then
-        local commit = vim.fn.system({ "git", "-C", plugin.dir, "rev-parse", "HEAD" })
-        assert(vim.v.shell_error == 0 and vim.trim(commit) == M.pins[name].commit, "Restore pin mismatch: " .. name)
+    local config = require("lazy.core.config")
+    local drift, builds = {}, {}
+    for name, plugin in pairs(config.plugins) do
+      if plugin.url and not is_pinned(plugin) then
+        drift[#drift + 1] = name
+      elseif plugin.build and not plugin._.cloned then
+        builds[#builds + 1] = name
       end
+    end
+
+    -- Lazy already builds installed and changed plugins. Retry earlier failed
+    -- builds only on checkouts known to be at the validated commit.
+    if #drift > 0 then
+      require("lazy").restore({ wait = true, show = false, plugins = drift })
+    end
+    if #builds > 0 then
+      require("lazy").build({ wait = true, show = false, plugins = builds })
+    end
+    M.check_tasks("restore")
+
+    for name, plugin in pairs(config.plugins) do
+      assert(not plugin.url or is_pinned(plugin), "Restore pin mismatch: " .. name)
+      -- Lazy repairs no local change and does not see a staged one.
+      assert(not plugin.url or is_clean(plugin), "Restore left local changes: " .. name)
     end
     print("Restored Neovim plugins to canonical pins without changing the lockfile")
   end, debug.traceback)

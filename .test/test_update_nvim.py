@@ -55,13 +55,13 @@ def test_upgrade_outcomes_control_the_process_exit(
     run_command, setup, outcome, tmp_path, repo_root
 ):
     expected_status, did_update, message = outcome
-    workspace = tmp_path
-    lock = workspace / "lazy-lock.json"
+    lock = tmp_path / "lazy-lock.json"
     lock.write_text(json.dumps({"example": {"commit": "old"}}))
-    marker = workspace / "updated"
-    script = workspace / "test.lua"
+    marker = tmp_path / "updated"
+    script = tmp_path / "test.lua"
     script.write_text(
         """
+vim.opt.rtp:prepend(vim.env.NVIM_TEST_CONFIG)
 local config = {
   options = { lockfile = vim.env.NVIM_TEST_LOCK },
   plugins = { example = { _ = { installed = true, tasks = {
@@ -75,6 +75,13 @@ package.preload.lazy = function()
     vim.fn.writefile({ "updated" }, vim.env.NVIM_TEST_MARKER)
   end }
 end
+package.preload["lazy.manage.lock"] = function()
+  return { update = function()
+    vim.fn.writefile({ "published" }, config.options.lockfile)
+  end }
+end
+-- Ordinary sessions, and therefore the updater's own startup, cannot publish.
+require("lazy.manage.lock").update = function() end
 """
         + setup
         + "\ndofile(vim.env.NVIM_TEST_UPDATER)\n",
@@ -82,12 +89,13 @@ end
     )
     environment = {
         **os.environ,
-        "HOME": str(workspace / "home"),
-        "XDG_CONFIG_HOME": str(workspace / "config"),
-        "XDG_DATA_HOME": str(workspace / "data"),
-        "XDG_STATE_HOME": str(workspace / "state"),
-        "XDG_CACHE_HOME": str(workspace / "cache"),
+        "HOME": str(tmp_path / "home"),
+        "XDG_CONFIG_HOME": str(tmp_path / "config"),
+        "XDG_DATA_HOME": str(tmp_path / "data"),
+        "XDG_STATE_HOME": str(tmp_path / "state"),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
         "NVIM_APPNAME": "nvim",
+        "NVIM_TEST_CONFIG": str(repo_root / "dotfiles/.config/nvim"),
         "NVIM_TEST_LOCK": str(lock),
         "NVIM_TEST_MARKER": str(marker),
         "NVIM_TEST_UPDATER": str(repo_root / ".github/scripts/update_nvim.lua"),
@@ -100,3 +108,4 @@ end
     assert completed.returncode == expected_status, output
     assert message in output
     assert marker.exists() is did_update
+    assert ("published" in lock.read_text()) is (expected_status == 0)
