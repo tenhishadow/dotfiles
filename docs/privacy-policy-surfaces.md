@@ -198,8 +198,9 @@ operational guard, not just a privacy setting, and it does not manage
 kubeconfig, cluster context history, namespace history, cluster names, or
 tokens. `skipLatestRevCheck: true` turns off its release check.
 
-Git Delta is configured as the Git pager and interactive diff filter. That
-assumes `delta` is installed; `go-task doctor` reports its availability.
+Git Delta is configured as the Git pager and interactive diff filter. Without
+`delta`, Git falls back to `$PAGER` and unfiltered interactive diffs;
+`go-task doctor` reports its availability.
 
 npm sets `audit=false` as a privacy-first trade-off to avoid registry audit
 submission by default. Run `npm audit` explicitly inside project workflows when
@@ -306,8 +307,8 @@ These controls were checked against the installed versions on 2026-12-20.
   supplied by `schemastore.nvim` and the Kubernetes CRD store are still fetched
   when a matching file opens, because validation needs them; the JSON server
   has no switch for these downloads. lazy.nvim installs missing plugins at
-  start, and the daily restore job enabled in the inventory fetches every
-  plugin repository.
+  start, and the daily restore job enabled in the inventory fetches the plugins
+  that are not at their pins.
 - Go 1.27.5 records telemetry locally by default (mode `local`). Run
   `go telemetry off` once per machine; Go stores the mode in its user config
   directory, which is runtime state and is not managed here. A new config

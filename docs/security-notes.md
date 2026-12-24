@@ -12,7 +12,11 @@ Review especially:
 - SSHD authentication and session settings
 - Docker group membership
 - IPv6 disablement
-- Browser extension and policy settings
+- Browser policy destinations. Existing targets must be regular files. The
+  role archives matching Chromium backups outside the managed directory and
+  fails on a name collision.
+- The [user restore timer](../roles/dotfiles/README.md#neovim-restore), which
+  runs plugin build commands as the user without weakening cron protections
 - Thunderbird policy settings and profile separation
 - AI client telemetry and prompt logging settings
 - Sysctl tuning
