@@ -72,9 +72,8 @@ The validation workflow exposes the stable required check `ci`; the separate
 `pr-title` check validates the squash title, including title-only edits. Select
 both in branch protection. The `ci` gate requires successful static and
 complementary lint checks before integration jobs run; only integration checks
-deliberately skipped by path selection may be absent. PR title validation also
-runs first in the static job. After correcting a title that stopped CI, rerun
-the failed CI run; title-only edits rerun `pr-title`, not the expensive pipeline.
+deliberately skipped by path selection may be absent. Only `pr-title` validates
+the title: editing it reruns that check, not the expensive pipeline.
 
 The live `master` ruleset was updated and verified on 2026-09-30 to require
 `ci` and `pr-title` from GitHub Actions. It retains strict up-to-date checks,
@@ -123,6 +122,17 @@ project version files; `.release-please-manifest.json` records the released
 version. Preserve the generated release PR title, body, and lifecycle labels.
 Merging that PR causes the next run to create the tag and GitHub release; it
 does not deploy dotfiles or configure a workstation.
+
+The workflow fails while the committed version has no published GitHub release.
+The usual cause is a release PR whose generated text was edited; Release Please
+skips it without an error, and
+`gh pr list --state merged --label 'autorelease: pending'` lists it. For the
+newest version, restore the generated title and body from the PR edit history
+and rerun the workflow. It creates only the missing tag, release, and label.
+Publish an older version with
+`gh release create <tag> --verify-tag --latest=false` and set its label by hand,
+because a repaired body would mark it as Latest. Close any lower-version release
+PR opened in between. Never move a published tag.
 
 Release Please derives version changes from merged commit messages. Features,
 fixes, and breaking changes carry release meaning; routine `chore(deps)`
