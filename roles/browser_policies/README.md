@@ -22,7 +22,12 @@ Apply policy changes:
 go-task browser-policies
 ```
 
-The playbook uses sudo because policy files are system configuration.
+The role rejects every system except Arch Linux and then uses sudo, because
+policy files are system configuration.
+
+Limit a run to one family with `-- --tags browser_policies_firefox`, or the same
+tag for `chromium`, `thunderbird`, or `vscode`. Input validation always runs;
+`browser_policies_validate` runs nothing else.
 
 ## Managed Policy Targets
 
@@ -33,9 +38,15 @@ The playbook uses sudo because policy files are system configuration.
 | Thunderbird | Owns the complete `policies.json` file for each enabled target. |
 | VS Code | Owns the complete `/etc/vscode/policy.json` file for each enabled target. |
 
-System policy files should stay root-owned and should not be symlinked back
-into `$HOME`. Policy file writes create Ansible backups before replacing
-role-owned files.
+Policy destinations must be missing or regular files. The role rejects
+directories, symlinks, and special files even during removal.
+Policy file writes create Ansible backups before replacing
+role-owned files. Chromium loads every file in a managed directory, and a backup
+there would override the policy it precedes. The role therefore moves these
+backups, including those that its earlier versions left, to the parent
+directory, such as `/etc/chromium/policies/`. If a backup of the same name
+already exists there, the move fails and preserves both copies. Move the
+conflicting backup out of the parent directory and rerun the role.
 
 ## Variables
 
@@ -261,9 +272,10 @@ policy paths, and generated policy file specs before writing system files.
 
 ## Rollback
 
-Set `browser_policies_state: absent` for managed policy removal, inspect
-Ansible backups for replaced policy files, or revert the role and inventory
-changes in git and reapply:
+Set `browser_policies_state: absent` for managed policy removal, inspect the
+Ansible backups of replaced files, or revert the role and inventory changes in
+git and reapply. `absent` removes the file at a managed path without a backup,
+even if this role did not write it:
 
 ```bash
 go-task browser-policies
@@ -282,5 +294,5 @@ Thunderbird, or VS Code profiles.
   code.
 - Password-manager policy changes do not necessarily delete passwords already
   saved in existing browser or Thunderbird profiles.
-- Existing policy files at role-owned paths are backed up and replaced by
+- Existing policy files at role-owned paths are backed up and then replaced by
   rendered output.
