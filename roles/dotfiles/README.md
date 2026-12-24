@@ -98,6 +98,8 @@ inherit a permissive workstation default.
 Context7 and Playwright resolve from checked-in npm lockfiles and never download
 packages while Codex is starting. After applying the dotfiles on a new machine,
 run `go-task codex:install` once to populate the CLI and MCP runtime directories.
+A later update changes only the linked manifests. `go-task doctor` reports
+installed packages that no longer match them; run the same command again then.
 
 These files are normal dotfiles under `$HOME` or XDG config paths. They do not
 include kubeconfigs, tokens, cloud credentials, Terraform registry credentials,

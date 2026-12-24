@@ -44,6 +44,8 @@ tasks:
     run: once
     deps: [deps-os]
     preconditions:
+      - sh: grep -qx 'ID=arch' /etc/os-release
+        msg: The privileged workstation and policy layers support Arch Linux only.
       - sh: '[ "$(id -u)" -eq 0 ] || command -v sudo >/dev/null 2>&1'
         msg: sudo is required for the privileged workstation workflow.
   deps-python:
@@ -51,6 +53,9 @@ tasks:
     run: once
     silent: true
     deps: [deps-os]
+    preconditions:
+      - sh: '[ -z "${DOTFILES_ENV_FILE:-}" ] || { [ -f "${DOTFILES_ENV_FILE}" ] && [ -r "${DOTFILES_ENV_FILE}" ]; }'
+        msg: DOTFILES_ENV_FILE names a file that does not exist or cannot be read.
     cmd: >-
       if [ "${UV_NO_SYNC:-false}" = "true" ]; then exit 0; fi;
       for candidate in "${DOTFILES_ENV_FILE:-local.env}" .test/system/local.env; do
@@ -107,6 +112,17 @@ tasks:
         printf '%s Found %s.\n' 'Renovate {{.RENOVATE_VERSION}} requires Node.js ^{{.RENOVATE_NODE_MIN_VERSION}}.' "$(node --version)" >&2;
         exit 1;
       }
+  deps-codex:
+    desc: Check that installed Codex and MCP packages match the linked manifests.
+    preconditions:
+      - sh: >-
+          for package in codex-cli/locked codex-mcp/context7 codex-mcp/playwright; do
+          directory="$HOME/.local/share/${package}";
+          if [ -d "${directory}/node_modules" ]; then
+          npm ls --logs-max=0 --no-update-notifier --prefix "${directory}" || exit 1;
+          fi;
+          done >/dev/null 2>&1
+        msg: Installed Codex or MCP packages differ from the linked manifests; run go-task codex:install.
   deps-docker:
     desc: Check Docker availability for container validation.
     run: once
@@ -253,16 +269,27 @@ tasks:
       --enabled-managers=github-actions
       --include-paths='[".github/workflows/**", ".github/actions/**"]'
   update:
-    desc: Fast-forward the current branch and apply user-level dotfiles.
+    desc: Show incoming live changes, fast-forward the current branch, and apply user-level dotfiles.
     cmds:
-      - git pull --ff-only
-      - task: default
+      # Naming the upstream branch makes a deleted one an error.
+      - >-
+        git fetch $(git for-each-ref
+        --format='%(upstream:remotename) %(upstream:remoteref)'
+        "$(git symbolic-ref HEAD)")
+      # Links expose the checkout, so the merge alone already changes live files.
+      # Merge the listed commit; a pull would fetch again and could bring in more.
+      - >-
+        incoming="$(git rev-parse '@{upstream}')";
+        git --no-pager diff --stat "HEAD...${incoming}" -- dotfiles inventory;
+        git merge --no-autostash --ff-only "${incoming}"
+      # The merge can change this file, so apply with a new process.
+      - "{{.TASK_EXE | shellQuote}} default -- {{.CLI_ARGS}}"
 
   lint:
     desc: Run ansible-lint through the locked Python environment.
     deps: [deps-python]
     cmds:
-      - "uv run ansible-lint --exclude .test/"
+      - "uv run ansible-lint --exclude .test/nvim/"
   lint:ansible-semantics:
     desc: Validate Ansible naming and handler references.
     deps: [deps-python]
@@ -332,8 +359,9 @@ tasks:
     desc: Validate command and path references in repository instructions.
     cmd: "python3 .test/check_instruction_refs.py"
   diff-check:
-    desc: Check the working diff for whitespace errors.
-    cmd: git diff --check
+    desc: Check tracked files for whitespace errors and conflict markers.
+    # Compare with the empty tree: a clean checkout has no diff against itself.
+    cmd: git diff --check "$(git hash-object -t tree /dev/null)"
   actionlint:
     desc: Validate GitHub Actions workflows.
     cmd: actionlint .github/workflows/*.yml
@@ -350,15 +378,17 @@ tasks:
       xargs -0 uv run pre-commit run {{if .HOOK}}{{.HOOK | shellQuote}}{{end}} --files
   doctor:
     desc: Report local tools and runtime availability without applying changes.
-    cmd: "python3 .test/workstation_report.py doctor"
+    cmd: >-
+      python3 .test/workstation_report.py doctor
+      --task-exe {{.TASK_EXE | shellQuote}} {{.CLI_ARGS}}
   codex:install:
     desc: Install the lockfile-resolved Codex CLI and MCP packages.
     cmds:
       - >-
         npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "${XDG_DATA_HOME:-$HOME/.local/share}/codex-cli/locked"
+        --prefix "$HOME/.local/share/codex-cli/locked"
       - >-
-        "${XDG_DATA_HOME:-$HOME/.local/share}/codex-cli/locked/node_modules/.bin/codex"
+        "$HOME/.local/share/codex-cli/locked/node_modules/.bin/codex"
         --version
       - task: codex:mcp:install
   codex:mcp:install:
@@ -366,13 +396,20 @@ tasks:
     cmds:
       - >-
         npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "${XDG_DATA_HOME:-$HOME/.local/share}/codex-mcp/context7"
+        --prefix "$HOME/.local/share/codex-mcp/context7"
       - >-
         npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "${XDG_DATA_HOME:-$HOME/.local/share}/codex-mcp/playwright"
+        --prefix "$HOME/.local/share/codex-mcp/playwright"
   dotfiles:plan:
-    desc: Report user-level mappings and cleanup paths without applying changes.
-    cmd: "python3 .test/workstation_report.py dotfiles-plan"
+    desc: Report user-level paths and legacy cron entries to change, conflicts first; -- --strict fails on a conflict.
+    deps: [deps-python]
+    cmd: >-
+      plan="$(mktemp)";
+      trap 'rm -f "${plan}"' EXIT;
+      ANSIBLE_DISPLAY_FAILED_STDERR=true
+      uv run ansible-playbook playbook_install.yml --check --tags plan
+      -e dotfiles_plan_path="${plan}" >/dev/null;
+      python3 .test/workstation_report.py dotfiles-plan --plan "${plan}" {{.CLI_ARGS}}
   system:report:
     desc: Report managed system paths and local services without applying changes.
     cmd: "python3 .test/workstation_report.py system-report"
@@ -419,8 +456,9 @@ tasks:
   verify:fast:
     desc: Run static validation without Docker or managed-host writes.
     cmds:
-      - task: ci:static
+      - task: deps-renovate
       - task: deps-verify
+      - task: ci:static
       - task: stylua
       - task: docs:nvim-keymaps:check
       - task: renovate
@@ -467,29 +505,30 @@ tasks:
       .venv
   default:
     desc: Apply user-level dotfiles only, without sudo.
-    deps: [deps-galaxy]
+    deps: [deps-python]
     cmd: "{{.RUN_PLAYBOOK}}"
   all:
     desc: Apply user dotfiles, privileged system configuration, and policies in order.
     cmds:
+      - task: deps-os-system
       - task: default
       - task: system
       - task: browser-policies
   dotfiles:check:
     desc: Dry-run user-level dotfiles with diff output.
-    deps: [deps-galaxy]
+    deps: [deps-python]
     cmd: "{{.RUN_PLAYBOOK}} --check --diff"
   system:
     desc: Apply the opt-in privileged Arch workstation configuration.
-    deps: [deps-galaxy]
+    deps: [deps-os-system]
     cmds:
-      - task: deps-os-system
+      - task: deps-galaxy
       - "{{.RUN_SYSTEM_PLAYBOOK}}"
   system:check:
     desc: Dry-run the opt-in privileged Arch workstation configuration.
-    deps: [deps-galaxy]
+    deps: [deps-os-system]
     cmds:
-      - task: deps-os-system
+      - task: deps-galaxy
       - "{{.RUN_SYSTEM_PLAYBOOK}} --check"
   system:list:
     desc: List tasks in the system playbook.
@@ -506,12 +545,16 @@ tasks:
       pacdiff -o
   browser-policies:
     desc: Apply opt-in privileged application policy files.
-    deps: [deps-galaxy]
-    cmd: "{{.RUN_BROWSER_PLAYBOOK}} {{.CLI_ARGS}}"
+    deps: [deps-os-system]
+    cmds:
+      - task: deps-galaxy
+      - "{{.RUN_BROWSER_PLAYBOOK}} {{.CLI_ARGS}}"
   browser-policies:check:
     desc: Dry-run privileged application policy management.
-    deps: [deps-galaxy]
-    cmd: "{{.RUN_BROWSER_PLAYBOOK}} --check --diff {{.CLI_ARGS}}"
+    deps: [deps-os-system]
+    cmds:
+      - task: deps-galaxy
+      - "{{.RUN_BROWSER_PLAYBOOK}} --check --diff {{.CLI_ARGS}}"
   test:nvim:
     desc: Run the isolated Neovim smoke test.
     cmds:
@@ -599,6 +642,16 @@ tasks:
   test:system:
     desc: Validate package targets and convergence in a disposable Arch container.
     deps: [deps-docker]
+    preconditions:
+      - sh: >-
+          [ -z "${DOTFILES_TEST_ENV_FILE:-}" ] ||
+          { [ -f "${DOTFILES_TEST_ENV_FILE}" ] && [ -r "${DOTFILES_TEST_ENV_FILE}" ]; }
+        msg: DOTFILES_TEST_ENV_FILE must name a readable file.
+      - sh: "[ -e .git ]"
+        msg: test:system must run at the root of a Git checkout.
+    # The container reads what Git would commit plus pending edits. Deleted
+    # files stay out. A file that tar cannot read stops the run, as does a
+    # directory that Git cannot list.
     cmd: >-
       test_env_file="${DOTFILES_TEST_ENV_FILE:-}";
       if [ -z "${test_env_file}" ]; then
@@ -607,8 +660,15 @@ tasks:
         done;
       fi;
       test_env_file="${test_env_file:-/dev/null}";
+      stage="$(mktemp -d)"; trap 'rm -rf -- "${stage}"' EXIT; mkdir "${stage}/tree";
+      git diff-files --name-only -z --diff-filter=D | LC_ALL=C sort -z >"${stage}/deleted";
+      git ls-files -z --cached --others --exclude-standard 2>"${stage}/warnings" | LC_ALL=C sort -zu
+      | LC_ALL=C comm -z -23 - "${stage}/deleted"
+      | tar -c --no-recursion --null -T -
+      | tar -xpC "${stage}/tree";
+      [ ! -s "${stage}/warnings" ] || { cat "${stage}/warnings" >&2; exit 1; };
       docker run --pull always --rm -i
       --env-file "${test_env_file}"
-      -v "$(pwd):/.dotfiles:ro"
+      -v "${stage}/tree:/.dotfiles:ro"
       archlinux:multilib-devel
-      bash -c 'cd .dotfiles && ./.test/system/exec.sh'
+      bash -c 'trap "exit 130" HUP INT TERM; cd .dotfiles && ./.test/system/exec.sh & wait $!'
