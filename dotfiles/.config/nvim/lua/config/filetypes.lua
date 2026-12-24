@@ -44,13 +44,15 @@ end
 local group = vim.api.nvim_create_augroup("dotfiles_filetypes", { clear = true })
 
 local function set_buffer_filetype(bufnr, filetype)
-  if vim.bo[bufnr].filetype ~= filetype then
+  -- On a reload the type is already set, but Neovim's own detection replaces it
+  -- unless a FileType event has fired.
+  if vim.bo[bufnr].filetype ~= filetype or vim.fn.did_filetype() == 0 then
     vim.bo[bufnr].filetype = filetype
   end
 end
 
 local function set_filetype(patterns, filetype)
-  vim.api.nvim_create_autocmd({ "BufRead", "BufReadPost", "BufNewFile" }, {
+  vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
     group = group,
     pattern = patterns,
     desc = "Set " .. filetype .. " filetype",
@@ -60,38 +62,13 @@ local function set_filetype(patterns, filetype)
   })
 end
 
-local function set_filetype_if_basename(basenames, filetype)
-  local lookup = {}
-  for _, name in ipairs(basenames) do
-    lookup[name] = true
-  end
-
+local function override_filetype(modifier, names, filetype)
   vim.api.nvim_create_autocmd("FileType", {
     group = group,
-    pattern = "*",
-    desc = "Override filetype by basename",
+    desc = "Override filetype by filename",
     callback = function(args)
-      local basename = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(args.buf), ":t")
-      if lookup[basename] then
-        set_buffer_filetype(args.buf, filetype)
-      end
-    end,
-  })
-end
-
-local function set_filetype_if_extension(extensions, filetype)
-  local lookup = {}
-  for _, ext in ipairs(extensions) do
-    lookup[ext] = true
-  end
-
-  vim.api.nvim_create_autocmd("FileType", {
-    group = group,
-    pattern = "*",
-    desc = "Override filetype by extension",
-    callback = function(args)
-      local ext = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(args.buf), ":e")
-      if lookup[ext] then
+      local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(args.buf), modifier)
+      if vim.tbl_contains(names, name) then
         set_buffer_filetype(args.buf, filetype)
       end
     end,
@@ -104,7 +81,7 @@ end
 
 local function can_set_yaml_domain(bufnr)
   local ft = vim.bo[bufnr].filetype
-  return ft == "" or ft == "yaml" or ft == "yml"
+  return ft == "" or ft == "yaml" or ft == "yml" or ft == "yaml.kubernetes"
 end
 
 local function has_chart_root(path)
@@ -132,7 +109,7 @@ local function file_has_markers(bufnr, markers)
 
   for _, line in ipairs(lines) do
     for _, marker in ipairs(markers) do
-      if line:find(marker, 1, true) then
+      if vim.startswith(line, marker) then
         found[marker] = true
       end
     end
@@ -203,6 +180,27 @@ local function detect_cloudformation(bufnr)
     end
   end
 end
+
+-- The last match wins, so broad directories come before exact names.
+set_filetype({
+  "**/inventory/*.yml",
+  "**/inventory/*.yaml",
+  "**/inventory/**/*.yml",
+  "**/inventory/**/*.yaml",
+  "**/inventories/*.yml",
+  "**/inventories/*.yaml",
+  "**/inventories/**/*.yml",
+  "**/inventories/**/*.yaml",
+}, "yaml.ansible")
+
+local kubernetes = require("config.languages").yaml_schemas.kubernetes
+set_filetype(
+  vim.tbl_map(function(glob)
+    -- Here the middle "**/" needs a directory, but the server also matches direct children.
+    return "**/" .. glob:gsub("/%*%*/%*", "/{**/*,values*}")
+  end, kubernetes),
+  "yaml.kubernetes"
+)
 
 vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
   group = group,
@@ -283,14 +281,6 @@ set_filetype({
   "**/group_vars/*.yaml",
   "**/group_vars/**/*.yml",
   "**/group_vars/**/*.yaml",
-  "**/inventory/*.yml",
-  "**/inventory/*.yaml",
-  "**/inventory/**/*.yml",
-  "**/inventory/**/*.yaml",
-  "**/inventories/*.yml",
-  "**/inventories/*.yaml",
-  "**/inventories/**/*.yml",
-  "**/inventories/**/*.yaml",
   "**/playbook*.yml",
   "**/playbook*.yaml",
 }, "yaml.ansible")
@@ -337,46 +327,25 @@ set_filetype({
 }, "yaml.kustomize")
 
 set_filetype({
-  "**/k8s/**/*.yaml",
-  "**/k8s/**/*.yml",
-  "**/kubernetes/**/*.yaml",
-  "**/kubernetes/**/*.yml",
-  "**/manifests/**/*.yaml",
-  "**/manifests/**/*.yml",
-  "**/deploy/**/*.yaml",
-  "**/deploy/**/*.yml",
-  "**/deployments/**/*.yaml",
-  "**/deployments/**/*.yml",
-  "**/clusters/**/*.yaml",
-  "**/clusters/**/*.yml",
-  "**/apps/**/*.yaml",
-  "**/apps/**/*.yml",
-  "**/base/**/*.yaml",
-  "**/base/**/*.yml",
-  "**/overlays/**/*.yaml",
-  "**/overlays/**/*.yml",
-}, "yaml.kubernetes")
-
-set_filetype({
   "**/.terragrunt.hcl",
   "**/root.hcl",
   "**/terragrunt.hcl",
 }, "terraform")
 
-set_filetype_if_basename({
+override_filetype(":t", {
   ".terragrunt.hcl",
   "root.hcl",
   "terragrunt.hcl",
 }, "terraform")
 
-set_filetype_if_basename({
+override_filetype(":t", {
   "Vagrantfile",
   "vagrantfile",
 }, "ruby")
 
-set_filetype_if_extension({ "tfvars" }, "terraform-vars")
-set_filetype_if_extension({ "tofu" }, "opentofu")
-set_filetype_if_extension({ "tofuvars" }, "opentofu-vars")
+override_filetype(":e", { "tfvars" }, "terraform-vars")
+override_filetype(":e", { "tofu" }, "opentofu")
+override_filetype(":e", { "tofuvars" }, "opentofu-vars")
 
 vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
   group = group,
@@ -385,17 +354,28 @@ vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
   callback = function(args)
     local path = buffer_path(args.buf)
 
+    -- Chart metadata has an apiVersion, but it is not a manifest.
+    if path:match("/Chart%.ya?ml$") then
+      set_buffer_filetype(args.buf, "yaml")
+      return
+    end
+
     if path:match("/templates/") and has_chart_root(path) then
       set_buffer_filetype(args.buf, "helm")
       return
     end
 
-    if path:match("/values[^/]*%.ya?ml$") and has_chart_root(path) then
+    -- GitOps repositories keep values files without a chart beside them.
+    local is_manifest = file_has_markers(args.buf, { "apiVersion:", "kind:" })
+    if
+      path:match("/values[^/]*%.ya?ml$")
+      and (has_chart_root(path) or (vim.bo[args.buf].filetype == "yaml.kubernetes" and not is_manifest))
+    then
       set_buffer_filetype(args.buf, "yaml.helm-values")
       return
     end
 
-    if can_set_yaml_domain(args.buf) and file_has_markers(args.buf, { "apiVersion:", "kind:" }) then
+    if can_set_yaml_domain(args.buf) and is_manifest then
       set_buffer_filetype(args.buf, "yaml.kubernetes")
     end
   end,

@@ -196,6 +196,37 @@ local function add_schema_settings(configs)
       merge_tables(schemas, schemastore.yaml.schemas())
     end
     merge_tables(schemas, languages.yaml_schemas)
+    -- yamlls merges every matching schema of the highest priority. Associations
+    -- rank below settings, so an exact name such as Chart.yaml keeps its own
+    -- schema inside the broad Kubernetes directories.
+    local kubernetes_globs = schemas.kubernetes
+    schemas.kubernetes = nil
+    configs.yamlls.on_attach = function(client, bufnr)
+      if not client._dotfiles_associations_sent then
+        client._dotfiles_associations_sent = true
+        client:notify("json/schemaAssociations", { kubernetes = kubernetes_globs })
+      end
+      -- Exclude only the detected values file. yamlls matches globs against
+      -- encoded URIs, and even a single wildcard can span directories.
+      vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(bufnr) then
+          return
+        end
+        local ignored = client.settings.yaml.disableSchemaDetection
+        local path = vim.uri_from_bufnr(bufnr):gsub("^file://", "")
+        local pattern = vim.fn.escape(path, "!()*")
+        local values = vim.bo[bufnr].filetype == "yaml.helm-values"
+        local index = vim.fn.index(ignored, pattern)
+        if values ~= (index >= 0) then
+          if values then
+            table.insert(ignored, pattern)
+          else
+            table.remove(ignored, index + 1)
+          end
+          client:notify("workspace/didChangeConfiguration", { settings = client.settings })
+        end
+      end)
+    end
 
     configs.yamlls.filetypes = {
       "yaml",
@@ -215,6 +246,7 @@ local function add_schema_settings(configs)
         disableDefaultProperties = true,
         maxItemsComputed = 5000,
         validate = true,
+        disableSchemaDetection = {},
         schemaStore = {
           enable = false,
           url = "",
