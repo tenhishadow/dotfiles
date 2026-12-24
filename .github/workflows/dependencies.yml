@@ -17,7 +17,7 @@ defaults:
     shell: bash
 
 env:
-  # Only tracked dependency files cross into the job holding publication credentials.
+  # The publish job rejects a refresh that changes any file outside this list.
   DEPENDENCY_PATHS: |
     .github/actions/**/action.yml
     .github/actions/**/action.yaml
@@ -81,8 +81,7 @@ jobs:
       - name: Export dependency changes
         id: patch
         run: |
-          mapfile -t dependency_paths < <(printf '%s' "$DEPENDENCY_PATHS")
-          git diff --binary --no-renames HEAD -- "${dependency_paths[@]}" > "$RUNNER_TEMP/dependencies.patch"
+          git diff --binary --no-renames HEAD > "$RUNNER_TEMP/dependencies.patch"
           if [[ -s "$RUNNER_TEMP/dependencies.patch" ]]; then
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
@@ -147,8 +146,9 @@ jobs:
               ["git", "apply", "--numstat", "-z", str(patch)], timeout=30
           ).split(b"\0")
           paths = [record.split(b"\t", 2)[-1] for record in records if record]
-          if not paths or any(not path or path not in allowed for path in paths):
-              raise SystemExit("Patch contains files outside tracked dependency paths")
+          unexpected = [os.fsdecode(path) for path in paths if not path or path not in allowed]
+          if not paths or unexpected:
+              raise SystemExit(f"Patch contains files outside tracked dependency paths: {unexpected}")
           ci_originals = {
               os.fsdecode(path): subprocess.check_output(
                   ["git", "show", ":" + os.fsdecode(path)], timeout=30
@@ -168,6 +168,23 @@ jobs:
               if normalize_ci_pins(original) != normalize_ci_pins(updated):
                   raise SystemExit("CI changes must only update existing action and annotated tool pins: " + path)
 
+      - name: Summarize the applied changes
+        id: summary
+        run: |
+          # The patch is untrusted: keep it inside a fence and a random output
+          # delimiter. A carriage return would end a Markdown line in between.
+          delimiter="$(openssl rand -hex 16)"
+          {
+            printf 'text<<%s\n````diff\n' "$delimiter"
+            git diff --cached -U1 -- . ':!uv.lock' ':!*package-lock.json' |
+              grep -E '^([-+] | +(- (name|repo):|# renovate:))' || true
+            git diff --cached -U1 -- uv.lock | grep -E '^([-+ ]name|[-+]version) = ' || true
+            printf '````\n'
+            git diff --cached --quiet -- 'dotfiles/.local/share/codex-*' ||
+              printf 'After pulling the merged change, run go-task codex:install.\n'
+            printf '%s\n' "$delimiter"
+          } | tr -d '\r' >> "$GITHUB_OUTPUT"
+
       - name: Create or update the single weekly PR
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
@@ -181,7 +198,6 @@ jobs:
           body: |
             Refresh all managed dependencies through `go-task deps-upgrade`.
 
-            Includes Python and npm locks, Ansible collections, pre-commit hooks,
-            Neovim plugins, GitHub Actions, and repository tool pins.
+            ${{ steps.summary.outputs.text }}
 
             Review the complete diff and required PR checks before merging.
