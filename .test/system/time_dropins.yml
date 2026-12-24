@@ -10,7 +10,7 @@ system_dropins:
     dropin_dir: /tmp/dotfiles-time-tags
     dropin_path: /tmp/dotfiles-time-tags/timesyncd.conf
     legacy_dropin_paths: []
-    notify: Timesyncd | Restart service
+    notify: Time | Restart selected service
     manage_when: true
   - name: journald
     render_style: systemd

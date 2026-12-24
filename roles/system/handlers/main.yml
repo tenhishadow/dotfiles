@@ -15,6 +15,11 @@
     enabled: true
   when:
     - system_can_manage_systemd | default(false) | bool
+    # Handlers also run after a failure. Never replace the running daemon with a
+    # configuration that has not passed validation in the same run.
+    - system_sshd_effective_config is defined
+    - system_sshd_effective_config is not failed
+    - system_sshd_effective_config is not skipped
 
 - name: Docker | Restart service
   become: true
@@ -37,25 +42,17 @@
     - not (system_is_container | default(false) | bool)
     - not (system_in_ci | default(false) | bool)
 
-- name: Timesyncd | Restart service
+- name: Time | Restart selected service
   become: true
   ansible.builtin.systemd_service:
-    name: "{{ system_timesyncd_service_name }}"
+    name: "{{ system_time_service_name }}"
     state: restarted
-    enabled: true
-    masked: false
   when:
-    - system_can_manage_timesyncd | default(false) | bool
-
-- name: Chrony | Restart service
-  become: true
-  ansible.builtin.systemd_service:
-    name: "{{ system_chrony_service_name }}"
-    state: restarted
-    enabled: true
-    masked: false
-  when:
-    - system_can_manage_chrony | default(false) | bool
+    # A forced handler must not start a second daemon after a failed handover.
+    - system_can_manage_systemd | default(false) | bool
+    - system_time_activation is defined
+    - system_time_activation is not failed
+    - system_time_activation is not skipped
 
 - name: Time | Reload systemd
   become: true

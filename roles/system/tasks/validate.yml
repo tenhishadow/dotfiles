@@ -191,6 +191,7 @@
     - system_limits_dropin_dir
     - system_limits_dropin_path
     - system_pacman_config_path
+    - system_multilib_db_path
     - system_reflector_config_path
   loop_control:
     loop_var: system_path

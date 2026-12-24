@@ -245,7 +245,7 @@ system_dropins:
     legacy_dropin_paths: "{{ system_timesyncd_legacy_dropin_paths }}"
     main_path: "{{ system_timesyncd_main_path }}"
     legacy_main_lines: "{{ system_timesyncd_legacy_main_lines }}"
-    notify: Timesyncd | Restart service
+    notify: Time | Restart selected service
     manage_when: "{{ system_time_enabled | bool and system_can_manage_timesyncd | bool }}"
 system_sshd_legacy_main_cleanup:
   - key: Protocol

@@ -1,0 +1,39 @@
+---
+- name: AUR | Install build dependencies
+  become: true
+  ansible.builtin.package:
+    name: "{{ system_aur_build_packages }}"
+    state: present
+
+- name: AUR | Ensure build root
+  ansible.builtin.file:
+    path: "{{ system_aur_build_root }}"
+    state: directory
+    mode: "0755"
+
+- name: AUR | Clone helper repository
+  ansible.builtin.git:
+    repo: "{{ system_aur_helper_repo }}"
+    dest: "{{ system_aur_helper_build_dir }}"
+    version: "{{ system_aur_helper_ref }}"
+
+# Keep makepkg unprivileged. Ansible owns both package transactions.
+- name: AUR | Build helper
+  ansible.builtin.command:
+    cmd: makepkg --force
+    chdir: "{{ system_aur_helper_build_dir }}"
+    creates: "{{ system_aur_helper_binary_path }}"
+
+- name: AUR | List built packages
+  ansible.builtin.command:
+    cmd: makepkg --packagelist
+    chdir: "{{ system_aur_helper_build_dir }}"
+  register: system_aur_helper_packages
+  changed_when: false
+
+- name: AUR | Install helper
+  become: true
+  ansible.builtin.package:
+    # The optional debug package follows the program.
+    name: "{{ system_aur_helper_packages.stdout_lines | first }}"
+    state: present

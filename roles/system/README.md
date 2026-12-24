@@ -34,6 +34,20 @@ Apply the role:
 go-task system
 ```
 
+Limit either command to one supported tag, for example with
+`go-task system:check -- --tags sshd`:
+
+| Tag | Selects |
+| --- | ------- |
+| `pkg` | Official packages of every area |
+| `aur` | AUR helper bootstrap |
+| `time` | Timezone, time packages, configuration, and services |
+| `sshd` | SSH daemon host keys, drop-in, and validation; a change enables and restarts the daemon |
+| `tuned` | Plasma power profiles |
+| `fstrim` | Periodic TRIM timer |
+
+The OS check, execution guards, and input validation run with every tag.
+
 Run the disposable Arch package, state, and convergence test:
 
 ```bash
@@ -48,11 +62,11 @@ go-task test:system
 | AUR | Optionally bootstraps the configured AUR helper, `yay` by default, through tasks tagged `aur` in apply mode on non-CI, non-container hosts. |
 | Time | Configures `system_timezone`; when the applicable backend flag is enabled, selects Chrony for virtual machines or `systemd-timesyncd` for physical hosts and stops and masks other known NTP services. Disabled applicable backends, containers, and CI select no daemon. |
 | Journald | Writes `/etc/systemd/journald.conf.d/10-dotfiles.conf`. |
-| SSH daemon | Writes `/etc/ssh/sshd_config.d/20-dotfiles.conf` and validates effective sshd config. |
+| SSH daemon | Generates missing host keys, writes `/etc/ssh/sshd_config.d/20-dotfiles.conf`, validates effective sshd config, and enables and restarts `sshd` after a change. |
 | Locale and console | Validates locale definitions, owns `/etc/locale.gen`, regenerates locales when it changes, and manages `/etc/locale.conf` and `/etc/vconsole.conf`. |
 | Sysctl | Renders the complete sorted merge of `system_sysctl_default_settings` and `system_sysctl_settings` to `/etc/sysctl.d/999-ansible.conf`, then reloads it once. |
 | Limits | Writes `/etc/security/limits.d/10-dotfiles.conf` when `system_limits_enabled` is true. |
-| Pacman | Renders `/etc/pacman.conf` from the role template with an Ansible backup before replacement. |
+| Pacman | Backs up and renders `/etc/pacman.conf` to enable multilib. Tag `pkg` fetches only the missing multilib database. Without that database, skipping package management also preserves the existing configuration. |
 | Reflector | Configures reflector and its systemd timer when systemd is available. |
 | TRIM | Enables the packaged weekly `fstrim.timer` when this host opts in; keeps the upstream schedule and filesystem selection. |
 | Docker | Configures daemon settings and overlay module options when `system_docker_enabled` is true and the host is not CI/container. |
@@ -74,13 +88,23 @@ The role keeps privileged behavior explicit and guarded:
 3. Derive CI, container, virtual machine, systemd, user systemd, time backend,
    and AUR capability guards.
 4. Validate public role variables and host overrides.
-5. Replace a conflicting Node.js provider in one pacman transaction, then
-   install the package manifest under tag `pkg` when packages are enabled.
+5. Fetch a missing multilib database, replace a conflicting Node.js provider in
+   one pacman transaction, then install the package manifest under tag `pkg` when
+   packages are enabled.
 6. Bootstrap the AUR helper under tag `aur` when AUR is enabled, apply mode is
    active, and the host is safe.
 7. Configure time, including the selected daemon's configuration and services.
 8. Run locale, console, login, limits, cron, sysctl, remaining drop-ins, SSHD,
    OS, Docker, laptop, TuneD, and user-service tasks according to feature flags.
+
+Notified services restart even when a later task fails. The time daemon
+requires a successful handover and `sshd` requires a validated effective
+configuration in the same run. A foreign override of a conflicting time
+service stops the role before any time configuration changes.
+
+The next run does not repeat a restart that failed or was withheld, and a failed
+one also skips the restarts after it. Fix the cause, then restart the affected
+services yourself.
 
 ## Feature Flags
 

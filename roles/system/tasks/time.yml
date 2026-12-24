@@ -1,4 +1,11 @@
 ---
+# Reject operator-owned overrides before changing either daemon or the timezone.
+- name: Time | Run override tasks
+  ansible.builtin.include_tasks:
+    file: time-overrides.yml
+  when:
+    - system_time_backend != 'none'
+
 - name: Timezone | Install tzdata
   become: true
   ansible.builtin.package:
@@ -137,7 +144,7 @@
         (system_chrony_binary_result.stat.exists | default(false))
         | ternary(system_chrony_binary_path ~ ' -p -f %s', omit)
       }}
-  notify: Chrony | Restart service
+  notify: Time | Restart selected service
   when:
     - system_can_manage_chrony | bool
 
@@ -179,6 +186,7 @@
     name: "{{ system_time_service_name }}"
     state: started
     enabled: true
+  register: system_time_activation
   when:
     - system_time_backend != 'none'
     - system_time_service_name in (ansible_facts.services | default({}))
