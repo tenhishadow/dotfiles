@@ -1,0 +1,23 @@
+---
+- name: Container Test | Verify Arch package availability
+  hosts: this_host
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../../roles/system/defaults/main.yml
+    - ../../roles/system/vars/archlinux.yml
+    - ../../roles/system/vars/archlinux-packages.yml
+  vars:
+    container_test_prerequisites:
+      - base
+      - base-devel
+      - "{{ system_reflector_package }}"
+      - "{{ system_tzdata_package }}"
+      - "{{ system_chrony_package }}"
+      - "{{ system_tuned_ppd_package }}"
+  tasks:
+    - name: Container Test | Query the package database
+      ansible.builtin.command:
+        argv: "{{ ['pacman', '-Si', '--'] + (container_test_prerequisites + system_packages) | unique }}"
+        expand_argument_vars: false
+      changed_when: false

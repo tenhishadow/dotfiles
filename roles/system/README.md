@@ -391,7 +391,7 @@ applies the dotfiles, system, and policy layers in a fresh Arch container with
 files, ownership, modes, content, JSON policies, and guarded host-only paths.
 Machine-readable second passes must report zero changes, failures, ignored or
 rescued failures, and unreachable hosts. A focused package test first replaces
-the former Node.js LTS provider with the selected provider, verifies the Node.js
+the current Node.js release with the selected LTS provider, verifies the Node.js
 and npm runtime, and requires a zero-change second package pass.
 
 The native role contract test verifies VM, physical-host, disabled, and guarded
