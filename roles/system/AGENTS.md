@@ -1,74 +1,34 @@
-# Scope
+# Arch workstation role
 
-Applies to `roles/system/`.
+Follow [the role flow](README.md#role-flow) and the root validation matrix.
+Keep OS and virtualization checks based on `ansible_facts`. Calculate execution
+guards and validate inputs before changing the host. Preserve per-task
+privilege escalation and existing `backup: true` settings.
 
-This is the opt-in Arch Linux workstation system provisioning role.
-It contains the system automation consolidated from the former
-`tenhishadow/ans-workstation` repository.
-The root and `roles/AGENTS.md` supply shared Ansible and execution-scope rules.
+## Packages and services
 
-## Role Flow
+- Follow [the package rules](vars/AGENTS.md). Keep official packages under
+  `pkg` and the non-root helper build under `aur`. Enable multilib only with
+  its database present. Never refresh unrelated databases during bootstrap.
+- Forced handlers can run after a task fails. Gate SSHD restarts on effective
+  configuration validation and time restarts on successful daemon activation.
+- Add reset-style systemd drop-ins through `system_dropins` and
+  `tasks/sys-dropins.yml`. Keep SSHD's include check and validation separate.
+- Skip Docker in containers and CI. Keep overlay configuration behind
+  `system_docker_overlay_options_enabled`. Preserve the active TuneD profile
+  on idle runs and verify power transitions on physical hardware.
+- Keep role sysctls in `system_sysctl_default_settings` and host overrides in
+  `system_sysctl_settings`. Use `/etc/security/limits.d/` and `/etc/modprobe.d/`
+  for limits and module options.
 
-Keep the high-level flow predictable:
+## Time
 
-- Assert supported OS.
-- Include distro-specific vars.
-- Derive CI, container, virtual machine, systemd, time-backend, and AUR
-  capability guards.
-- Validate role variables.
-- Install `system_packages` with tag `pkg`.
-- Run AUR helper tasks with tag `aur` only when guarded as safe.
-- Run timezone tasks and configure the selected daemon before starting it.
-  Keep the timesyncd drop-in inside the `time` tag.
-- Run locale, console, login, limits, cron, and sysctl tasks.
-- Run the remaining shared drop-ins and the SSHD tasks.
-- Run Arch Linux tasks and opt-in periodic TRIM timer management.
-- Run Docker tasks only when not in CI and not in a container; keep overlay
-  module options behind `system_docker_overlay_options_enabled`.
-- Run laptop, opt-in TuneD, and user-systemd tasks.
-
-## Editing Rules
-
-- Preserve `ansible_facts` based OS and virtualization checks.
-- Keep time-daemon selection in `tasks/time-backend.yml`: virtual machines use
-  Chrony, physical hosts use timesyncd, and container/CI guards select neither.
-- Unmask the selected time service before enabling it, and never include that
-  service in the computed conflict list.
-- Preserve an existing enabled, active, or starting synchronization waiter by
-  enabling the selected daemon's native waiter for the next boot. Do not start
-  a blocking waiter during apply or add one when neither waiter was enabled,
-  active, or starting; verify VM reboot behavior.
-- Skip timezone changes as well as daemon management in containers and CI.
-  Never substitute ntpd for Chrony on VMs. Disabling a host-class backend must
-  select no fallback daemon.
-- Keep Chrony configuration validation ahead of daemon changes. Preserve the
-  refusal to overwrite unmanaged systemd unit files while creating conflict
-  masks; a disabled feature flag does not undo existing service state.
-- Keep TuneD profile state unchanged on an idle apply. Profile transitions and
-  battery behavior require physical-host verification, not container claims.
-- Preserve `become: true` where system paths or services require privilege.
-- Do not move privileged behavior into unguarded shell commands.
-- Add a new reset-style systemd drop-in as a `system_dropins` descriptor
-  rendered by `sys-dropins.yml`, not as a new parallel task file; sshd stays separate
-  because its verify-include/validate ordering is not shared.
-- Keep role-owned sysctl defaults in `system_sysctl_default_settings`; use
-  `system_sysctl_settings` only for host-specific additions and overrides.
-- Manage PAM limits through `/etc/security/limits.d/`; do not edit
-  `/etc/security/limits.conf`.
-- Manage kernel module options through `/etc/modprobe.d/` snippets.
-- Keep `backup: true` when a task already uses it.
-- Follow `roles/system/vars/AGENTS.md` when changing package manifests.
-
-## Validation
-
-- Use the root matrix for static checks. Documentation-only changes need
-  documentation checks, not system check mode or container convergence.
-- Run `go-task system:check` for behavior or variable changes.
-- Run `go-task test:system` for package manifest, task, template, or handler
-  changes when Docker is available.
-
-## Done Criteria
-
-- The role remains lint-clean and guarded for CI and container execution.
-- The system playbook is idempotent where covered by the test path.
-- The default user-level dotfiles flow is unchanged.
+- Select Chrony on VMs and timesyncd on physical hosts in
+  `tasks/time-backend.yml`. A disabled backend has no fallback. Skip both
+  timezone and daemon changes in containers and CI.
+- Keep the timesyncd drop-in under `time`. Reject unmanaged unit overrides and
+  validate Chrony configuration before switching services. Exclude the selected
+  daemon and its waiter from conflict masks. Unmask before enabling.
+- If a waiter was enabled, active, or starting, enable the new backend's waiter
+  for the next boot. Otherwise leave it disabled. Never start a blocking waiter
+  during apply. Verify reboot behavior on a VM.

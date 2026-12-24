@@ -1,30 +1,15 @@
-# Scope
+# Ansible roles
 
-Applies to Ansible roles under `roles/`.
+Follow the root Ansible rules and validation matrix. Check the role's own
+instructions before editing.
 
-The root `AGENTS.md` owns module, naming, security, and execution-scope rules.
-
-## Editing Rules
-
-- Use `command` or `shell` only when there is no cleaner module and declare
-  `changed_when` or `creates`/`removes` behavior explicitly.
-- Use explicit modes as quoted strings, for example `"0644"`.
-- Keep defaults in `defaults/main.yml`.
-- Keep OS-specific constants and package manifests in `vars/`.
-- Keep templates deterministic and avoid reading unmanaged local state.
-- Keep selected tags complete: input validation and required variables must
-  still run when an operator selects only one feature.
-- Keep feature flags distinct from removal state. Document when disabling a
-  flag only skips management and leaves previously applied state in place.
-
-## Validation
-
-Use the root validation matrix and the role-specific checks in nested
-`AGENTS.md` files for implementation changes. Documentation-only role edits
-need documentation checks, not container convergence or an aggregate run.
-
-## Done Criteria
-
-- The role is idempotent, lint-clean, and reviewable.
-- Privileged behavior remains opt-in.
-- The default user-level install flow preserves the root execution contract.
+- Prefer a native module. When a tool has no equivalent, use
+  `ansible.builtin.command` with `argv` for variable arguments. Reserve
+  `shell` for required shell features. Declare change and check-mode behavior.
+- Put defaults in `defaults/main.yml` and OS constants in `vars/`. Keep
+  templates deterministic and quote explicit modes such as `"0644"`.
+- Share guards at the block or import boundary. Keep validation and required
+  facts reachable by each supported tag. Dynamic includes need `apply.tags`
+  or tags on their children.
+- Document whether disabling a feature skips it or removes managed state.
+  A forced handler must respect the same safety checks as its triggering tasks.
