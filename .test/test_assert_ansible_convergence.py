@@ -8,36 +8,54 @@ import pytest
 import assert_ansible_convergence
 
 
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        (json.dumps({"stats": {"host": {"changed": 0, "failures": 0}}}), []),
-        (
-            json.dumps(
-                {
-                    "stats": {
-                        "host": {
-                            "changed": 1,
-                            "failures": 2,
-                            "ignored": 3,
-                            "rescued": 4,
-                            "unreachable": 5,
-                        }
-                    }
-                }
-            ),
-            [
-                "host: changed=1, failures=2, ignored=3, "
-                "rescued=4, unreachable=5"
-            ],
-        ),
-    ],
-    ids=["clean", "all-nonzero-counters"],
-)
-def test_recap_reports_all_violations(tmp_path: Path, content, expected):
+def test_recap_rejects_empty_or_incomplete_second_pass():
+    stats = {
+        "ok": 1,
+        "changed": 0,
+        "failures": 0,
+        "ignored": 0,
+        "rescued": 0,
+        "unreachable": 0,
+    }
+    assert not assert_ansible_convergence.check_stats({"host": stats})
+    assert assert_ansible_convergence.check_stats({"host": stats | {"ok": 0}})
+    del stats["rescued"]
+    assert assert_ansible_convergence.check_stats({"host": stats}) == [
+        "host: rescued=missing"
+    ]
+
+
+def test_recap_names_the_tasks_behind_a_violation(tmp_path: Path):
+    items = [
+        {"changed": False, "msg": "fine"},
+        {"changed": True, "dest": "/etc/motd"},
+        # Ansible reports a failed loop item without "failed".
+        {"changed": False, "exception": "none", "msg": "Refusing"},
+    ]
+    task = {"task": {"name": "Render"}, "hosts": {"host": {"results": items}}}
     path = tmp_path / "result.json"
-    path.write_text(content, encoding="utf-8")
-    assert assert_ansible_convergence.check_recap(path) == expected
+    path.write_text(
+        json.dumps({"stats": {"host": {}}, "plays": [{"tasks": [task]}]}),
+        encoding="utf-8",
+    )
+    assert assert_ansible_convergence.check_recap(path)[-2:] == [
+        "host: Render: /etc/motd",
+        "host: Render: Refusing",
+    ]
+
+
+def test_recap_reports_all_violations():
+    stats = {
+        "ok": 1,
+        "changed": 1,
+        "failures": 2,
+        "ignored": 3,
+        "rescued": 4,
+        "unreachable": 5,
+    }
+    assert assert_ansible_convergence.check_stats({"host": stats}) == [
+        "host: changed=1, failures=2, ignored=3, rescued=4, unreachable=5"
+    ]
 
 
 @pytest.mark.parametrize(
