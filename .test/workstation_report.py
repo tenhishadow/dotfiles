@@ -107,8 +107,12 @@ def run_check(command: list[str], timeout: int = 5) -> tuple[bool, str]:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as error:
         return False, str(error)
-    output = (result.stdout or result.stderr).strip()
-    return result.returncode == 0, output
+    ok = result.returncode == 0
+    # A failed command explains itself on stderr. In GitHub Actions a failed
+    # Task also prints an annotation on stdout.
+    streams = (result.stdout, result.stderr)
+    first, second = streams if ok else reversed(streams)
+    return ok, (first or second).strip()
 
 
 def section(title: str) -> None:

@@ -322,6 +322,8 @@ def test_unsupported_node_is_reported_before_long_checks(
             '#!/bin/sh\n[ "$1" = --version ] && echo v24.0.0\n',
         )
     message = r"Renovate \S+ requires Node\.js \S+ Found v24\.0\.0\."
+    # Task then adds an error annotation on stdout, which must not replace it.
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
 
     completed = run_task("verify:fast")
     assert completed.returncode != 0
