@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/tenhishadow/dotfiles/compare/v2.5.2...v3.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* add privacy defaults and conflict-safe workstation installs ([#209](https://github.com/tenhishadow/dotfiles/issues/209))
+
+### Features
+
+* add privacy defaults and conflict-safe workstation installs ([#209](https://github.com/tenhishadow/dotfiles/issues/209)) ([864c3a7](https://github.com/tenhishadow/dotfiles/commit/864c3a73fec71542eba9e96be99930162113c3de))
+
 ## [2.5.2](https://github.com/tenhishadow/dotfiles/compare/v2.5.1...v2.5.2) (2026-11-23)
 
 
