@@ -20,7 +20,22 @@
     loop_var: browser_policy_file
     label: "{{ browser_policy_file.family | default('unknown') }}: {{ browser_policy_file.name | default('invalid') }}"
 
+# copy treats a directory as a destination folder and absent removes it recursively.
+- name: Browser Policy Files | Require regular files at existing policy paths
+  become: true
+  ansible.builtin.stat:
+    path: "{{ browser_policy_file.path }}"
+    get_checksum: false
+    get_mime: false
+  register: browser_policies_target
+  failed_when: browser_policies_target.stat.exists and not browser_policies_target.stat.isreg
+  loop: "{{ browser_policies_policy_files }}"
+  loop_control:
+    loop_var: browser_policy_file
+    label: "{{ browser_policy_file.path }}"
+
 - name: Browser Policy Files | Ensure policy directories
+  become: true
   ansible.builtin.file:
     path: "{{ browser_policy_file.directory }}"
     state: directory
@@ -35,6 +50,7 @@
     - browser_policies_state == "present"
 
 - name: Browser Policy Files | Write policy files
+  become: true
   ansible.builtin.copy:
     dest: "{{ browser_policy_file.path }}"
     content: "{{ browser_policy_file.content | to_nice_json }}\n"
@@ -51,6 +67,7 @@
   notify: Browser Policies | Report restart requirement
 
 - name: Browser Policy Files | Remove policy files
+  become: true
   ansible.builtin.file:
     path: "{{ browser_policy_file.path }}"
     state: absent
@@ -60,4 +77,38 @@
     label: "{{ browser_policy_file.family }}: {{ browser_policy_file.path }}"
   when:
     - browser_policies_state == "absent"
+  notify: Browser Policies | Report restart requirement
+
+# Chromium loads every file in a managed directory and the last name wins, so a
+# backup beside the policy would override it.
+- name: Browser Policy Files | Find backups that override policies
+  become: true
+  ansible.builtin.find:
+    paths: "{{ browser_policy_file.directory }}"
+    patterns:
+      - '^{{ browser_policy_file.path | basename | regex_escape }}\.\d+\.\d{4}-\d\d-\d\d@\d\d:\d\d:\d\d~$'
+    use_regex: true
+  loop: "{{ browser_policies_policy_files }}"
+  loop_control:
+    loop_var: browser_policy_file
+    label: "{{ browser_policy_file.directory }}"
+  register: browser_policies_backups
+  when:
+    - browser_policies_family.path_kind == "dir_filename"
+
+- name: Browser Policy Files | Move backups out of policy directories
+  become: true
+  ansible.builtin.command:
+    expand_argument_vars: false
+    argv:
+      - mv
+      - --update=none-fail
+      - --
+      - "{{ browser_policies_backup.path }}"
+      - "{{ browser_policies_backup.path | dirname | dirname }}/"
+    removes: "{{ browser_policies_backup.path }}"
+  loop: "{{ browser_policies_backups.results | map(attribute='files', default=[]) | flatten }}"
+  loop_control:
+    loop_var: browser_policies_backup
+    label: "{{ browser_policies_backup.path }}"
   notify: Browser Policies | Report restart requirement

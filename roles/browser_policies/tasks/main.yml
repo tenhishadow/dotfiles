@@ -1,14 +1,26 @@
 ---
+- name: Browser Policies | Validate OS
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution | default('') == 'Archlinux'
+    fail_msg: >-
+      The policy layer supports Arch Linux only, found
+      {{ ansible_facts.distribution | default('an unknown system') }}.
+    quiet: true
+  tags:
+    - always
+
 - name: Browser Policies | Validate inputs
-  ansible.builtin.include_tasks: validate.yml
+  ansible.builtin.import_tasks: validate.yml
   when:
     - browser_policies_enabled | bool
   tags:
+    - always
     - browser_policies
     - browser_policies_validate
 
 - name: Browser Policies | Run Chromium tasks
-  ansible.builtin.include_tasks: build-policy-files.yml
+  ansible.builtin.import_tasks: build-policy-files.yml
   vars:
     browser_policies_family: "{{ browser_policies_families | selectattr('key', 'equalto', 'chromium') | first }}"
   when:
@@ -19,7 +31,7 @@
     - browser_policies_chromium
 
 - name: Browser Policies | Run Firefox tasks
-  ansible.builtin.include_tasks: build-policy-files.yml
+  ansible.builtin.import_tasks: build-policy-files.yml
   vars:
     browser_policies_family: "{{ browser_policies_families | selectattr('key', 'equalto', 'firefox') | first }}"
   when:
@@ -30,7 +42,7 @@
     - browser_policies_firefox
 
 - name: Browser Policies | Run Thunderbird tasks
-  ansible.builtin.include_tasks: build-policy-files.yml
+  ansible.builtin.import_tasks: build-policy-files.yml
   vars:
     browser_policies_family: "{{ browser_policies_families | selectattr('key', 'equalto', 'thunderbird') | first }}"
   when:
@@ -41,7 +53,7 @@
     - browser_policies_thunderbird
 
 - name: Browser Policies | Run VS Code tasks
-  ansible.builtin.include_tasks: build-policy-files.yml
+  ansible.builtin.import_tasks: build-policy-files.yml
   vars:
     browser_policies_family: "{{ browser_policies_families | selectattr('key', 'equalto', 'vscode') | first }}"
   when:

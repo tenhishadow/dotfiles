@@ -15,8 +15,6 @@
     system_time_contract_stop_marker: /tmp/dotfiles-time-contract-stop
     system_time_contract_foreign_link: >-
       /etc/systemd/system/dotfiles-foreign-link.service
-    system_time_contract_foreign_link_target: >-
-      /tmp/dotfiles-foreign-time-unit.service
     system_time_contract_foreign_unit: >-
       /etc/systemd/system/dotfiles-foreign-unit.service
     system_time_contract_expected_lines:
@@ -40,13 +38,19 @@
         fail_msg: "Time service mutation tests require a disposable container."
         quiet: true
 
-    - name: Container Time Test | Gather service facts
-      ansible.builtin.service_facts:
-
+    # systemd also lists uninstalled units that an installed one refers to.
     - name: Container Time Test | Run conflicting service tasks
       ansible.builtin.include_role:
         name: system
         tasks_from: time-conflicts
+      vars:
+        ansible_facts:
+          services:
+            dotfiles-absent-ntpd.service:
+              name: dotfiles-absent-ntpd.service
+              source: systemd
+              state: stopped
+              status: not-found
 
     - name: Container Time Test | Inspect preventative mask
       ansible.builtin.stat:
@@ -64,194 +68,134 @@
           the role ran.
         quiet: true
 
-    - name: Container Time Test | Install fake systemctl
-      ansible.builtin.copy:
-        content: |
-          #!/bin/sh
-          set -eu
-
-          case "${1:-}" in
-            show)
-              printf '%s\n' 'LoadState=masked' 'ActiveState=active'
-              ;;
-            stop)
-              : > "{{ system_time_contract_stop_marker }}"
-              ;;
-            *)
-              printf 'Unexpected fake systemctl command: %s\n' "$*" >&2
-              exit 2
-              ;;
-          esac
-        dest: "{{ system_time_contract_fake_systemctl }}"
-        owner: root
-        group: root
-        mode: "0755"
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Create fake masked running service
-      ansible.builtin.file:
-        src: /dev/null
-        dest: >-
-          {{ system_systemd_system_unit_dir }}/{{
-            system_time_contract_masked_service
-          }}
-        state: link
-        force: false
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Reset masked service stop marker
-      ansible.builtin.file:
-        path: "{{ system_time_contract_stop_marker }}"
-        state: absent
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Stop fake masked running service
-      ansible.builtin.include_role:
-        name: system
-        tasks_from: time-conflicts
-        apply:
-          environment:
-            PATH: /tmp:/usr/local/sbin:/usr/local/bin:/usr/bin
-      vars:
-        ansible_facts:
-          services:
-            dotfiles-masked-running.service:
-              name: dotfiles-masked-running.service
-              source: systemd
-              state: running
-              status: masked
-        system_time_conflicting_services:
-          - "{{ system_time_contract_masked_service }}"
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Inspect masked service stop marker
-      ansible.builtin.stat:
-        path: "{{ system_time_contract_stop_marker }}"
-      register: system_time_contract_stop_marker_state
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Verify masked service was stopped
-      ansible.builtin.assert:
-        that:
-          - system_time_contract_stop_marker_state.stat.isreg | default(false)
-        fail_msg: "A running masked time service was not stopped."
-        quiet: true
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Create unmanaged unit override
-      ansible.builtin.copy:
-        content: "foreign-unit-preserved\n"
-        dest: "{{ system_time_contract_foreign_unit }}"
-        owner: root
-        group: root
-        mode: "0644"
-      when: system_time_contract_negative_tests | bool
-
-    - name: Container Time Test | Exercise unmanaged unit rejection
+    - name: Container Time Test | Exercise masked and unmanaged services
       when: system_time_contract_negative_tests | bool
       block:
-        - name: Container Time Test | Reset unit rejection result
-          ansible.builtin.set_fact:
-            system_time_contract_unit_rejected: false
+        - name: Container Time Test | Install fake systemctl
+          ansible.builtin.copy:
+            content: |
+              #!/bin/sh
+              set -eu
 
-        - name: Container Time Test | Run tasks against unmanaged unit
+              case "${1:-}" in
+                show)
+                  printf '%s\n' 'LoadState=masked' 'ActiveState=active'
+                  ;;
+                stop)
+                  : > "{{ system_time_contract_stop_marker }}"
+                  ;;
+                *)
+                  printf 'Unexpected fake systemctl command: %s\n' "$*" >&2
+                  exit 2
+                  ;;
+              esac
+            dest: "{{ system_time_contract_fake_systemctl }}"
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Container Time Test | Create fake masked running service
+          ansible.builtin.file:
+            src: /dev/null
+            dest: >-
+              {{ system_systemd_system_unit_dir }}/{{
+                system_time_contract_masked_service
+              }}
+            state: link
+            force: false
+
+        - name: Container Time Test | Reset masked service stop marker
+          ansible.builtin.file:
+            path: "{{ system_time_contract_stop_marker }}"
+            state: absent
+
+        - name: Container Time Test | Stop fake masked running service
           ansible.builtin.include_role:
             name: system
             tasks_from: time-conflicts
+            apply:
+              environment:
+                PATH: /tmp:/usr/local/sbin:/usr/local/bin:/usr/bin
           vars:
+            ansible_facts:
+              services:
+                dotfiles-masked-running.service:
+                  name: dotfiles-masked-running.service
+                  source: systemd
+                  state: running
+                  status: masked
             system_time_conflicting_services:
-              - dotfiles-foreign-unit.service
-      rescue:
-        - name: Container Time Test | Record unit rejection
-          ansible.builtin.set_fact:
-            system_time_contract_unit_rejected: >-
-              {{
-                'Refusing to replace unmanaged systemd unit override'
-                in (ansible_failed_result | string)
-              }}
+              - "{{ system_time_contract_masked_service }}"
 
-    - name: Container Time Test | Inspect preserved unit override
-      ansible.builtin.stat:
-        path: "{{ system_time_contract_foreign_unit }}"
-        follow: false
-        checksum_algorithm: sha256
-      register: system_time_contract_foreign_unit_state
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Inspect masked service stop marker
+          ansible.builtin.stat:
+            path: "{{ system_time_contract_stop_marker }}"
+          register: system_time_contract_stop_marker_state
 
-    - name: Container Time Test | Verify unmanaged unit rejection
-      ansible.builtin.assert:
-        that:
-          - system_time_contract_unit_rejected | bool
-          - system_time_contract_foreign_unit_state.stat.isreg | default(false)
-          - >-
-            system_time_contract_foreign_unit_state.stat.checksum
-            == '0d333c425b086e523e0d1bdd86de3c89d28b8fe3248ecfe223330b0bc6d995b0'
-        fail_msg: >-
-          The time conflict task did not reject and preserve an unmanaged unit
-          override.
-        quiet: true
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Verify masked service was stopped
+          ansible.builtin.assert:
+            that:
+              - system_time_contract_stop_marker_state.stat.isreg | default(false)
+            fail_msg: "A running masked time service was not stopped."
+            quiet: true
 
-    - name: Container Time Test | Create foreign link target
-      ansible.builtin.copy:
-        content: "foreign-link-target\n"
-        dest: "{{ system_time_contract_foreign_link_target }}"
-        owner: root
-        group: root
-        mode: "0644"
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Create unmanaged unit override
+          ansible.builtin.copy:
+            content: "foreign-unit-preserved\n"
+            dest: "{{ system_time_contract_foreign_unit }}"
+            owner: root
+            group: root
+            mode: "0644"
+          register: system_time_contract_original_unit
 
-    - name: Container Time Test | Create unmanaged unit symlink
-      ansible.builtin.file:
-        src: "{{ system_time_contract_foreign_link_target }}"
-        dest: "{{ system_time_contract_foreign_link }}"
-        state: link
-        force: false
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Create unmanaged unit symlink
+          ansible.builtin.file:
+            src: "{{ system_time_contract_foreign_unit }}"
+            dest: "{{ system_time_contract_foreign_link }}"
+            state: link
 
-    - name: Container Time Test | Exercise unmanaged symlink rejection
-      when: system_time_contract_negative_tests | bool
-      block:
-        - name: Container Time Test | Reset symlink rejection result
-          ansible.builtin.set_fact:
-            system_time_contract_symlink_rejected: false
+        - name: Container Time Test | Exercise override rejection
+          block:
+            - name: Container Time Test | Run tasks against unmanaged overrides
+              ansible.builtin.include_role:
+                name: system
+                tasks_from: time-conflicts
+              vars:
+                system_time_conflicting_services:
+                  - "{{ system_time_contract_foreign_unit | basename }}"
+                  - "{{ system_time_contract_foreign_link | basename }}"
 
-        - name: Container Time Test | Run tasks against unmanaged symlink
-          ansible.builtin.include_role:
-            name: system
-            tasks_from: time-conflicts
-          vars:
-            system_time_conflicting_services:
-              - dotfiles-foreign-link.service
-      rescue:
-        - name: Container Time Test | Record symlink rejection
-          ansible.builtin.set_fact:
-            system_time_contract_symlink_rejected: >-
-              {{
-                'Refusing to replace unmanaged systemd unit override'
-                in (ansible_failed_result | string)
-              }}
+            - name: Container Time Test | Fail on accepted overrides
+              ansible.builtin.fail:
+                msg: "The time conflict task accepted unmanaged overrides."
+          rescue:
+            - name: Container Time Test | Verify both rejections
+              ansible.builtin.assert:
+                that:
+                  - >-
+                    ansible_failed_result.results | default([])
+                    | selectattr('msg', 'match', 'Refusing to replace unmanaged systemd unit override')
+                    | list | length == 2
+                fail_msg: "The time conflict task must reject both an unmanaged file and a link."
 
-    - name: Container Time Test | Inspect preserved unit symlink
-      ansible.builtin.stat:
-        path: "{{ system_time_contract_foreign_link }}"
-        follow: false
-      register: system_time_contract_foreign_link_state
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Inspect preserved overrides
+          ansible.builtin.stat:
+            path: "{{ system_time_contract_path }}"
+            follow: false
+          loop:
+            - "{{ system_time_contract_foreign_unit }}"
+            - "{{ system_time_contract_foreign_link }}"
+          loop_control:
+            loop_var: system_time_contract_path
+          register: system_time_contract_overrides
 
-    - name: Container Time Test | Verify unmanaged symlink rejection
-      ansible.builtin.assert:
-        that:
-          - system_time_contract_symlink_rejected | bool
-          - system_time_contract_foreign_link_state.stat.islnk | default(false)
-          - >-
-            system_time_contract_foreign_link_state.stat.lnk_source
-            == system_time_contract_foreign_link_target
-        fail_msg: >-
-          The time conflict task did not reject and preserve an unmanaged unit
-          symlink.
-        quiet: true
-      when: system_time_contract_negative_tests | bool
+        - name: Container Time Test | Verify preserved overrides
+          ansible.builtin.assert:
+            that:
+              - system_time_contract_overrides.results[0].stat.isreg
+              - system_time_contract_overrides.results[0].stat.checksum == system_time_contract_original_unit.checksum
+              - system_time_contract_overrides.results[1].stat.lnk_source == system_time_contract_foreign_unit
+            quiet: true
 
     - name: Container Time Test | Render validated Chrony configuration
       ansible.builtin.template:

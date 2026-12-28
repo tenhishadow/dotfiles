@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore Neovim plugins to the commits pinned in lazy-lock.json
+ConditionFileIsExecutable=/usr/bin/nvim
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=NVIM_DOTFILES_RESTORE=1 NVIM_USE_MASON=off
+ExecStart=/usr/bin/nvim --headless "+lua require('config.restore').run()" +cquit
+TimeoutStartSec=15min

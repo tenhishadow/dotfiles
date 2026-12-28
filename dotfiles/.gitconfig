@@ -1,8 +1,8 @@
 [core]
-  editor             = nvim
+  editor             = "${VISUAL:-${EDITOR:-$(command -v nvim || command -v vim || echo vi)}}"
   excludesfile       = "~/.gitignore"
   commitGraph        = true
-  pager              = delta
+  pager              = "if command -v delta >/dev/null; then delta; else ${PAGER:-less}; fi"
   untrackedCache     = true
   preloadindex       = true
 [alias]
@@ -23,14 +23,15 @@
 [commit]
   gpgsign            = false
 [diff]
-  tool               = nvim
+  tool               = nvimdiff
   parallel           = 8
 [interactive]
-  diffFilter         = delta --color-only
+  diffFilter         = "if command -v delta >/dev/null; then delta --color-only; else cat; fi"
 [delta]
-  navigate           = true
+	navigate           = true
   line-numbers       = true
   side-by-side       = false
+	dark               = true
 [tag]
   forceSignAnnotated = true
 [grep]
@@ -41,8 +42,8 @@
   recurse            = true
   fetchJobs          = 2
 [merge]
-  conflictstyle      = diff3 # show original change, incoming change, and unchanged
-  tool               = nvim
+	conflictStyle      = zdiff3
+  tool               = nvimdiff
 [color]
   ui                 = auto
 [color "branch"]

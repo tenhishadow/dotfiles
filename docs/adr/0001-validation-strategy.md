@@ -23,14 +23,18 @@ Validation has five layers:
 | Logic and CLI contracts | pytest discovered by `go-task test:python` | Reusable validators, security-hook I/O, and real Taskfile/command boundaries accept valid inputs and reject known-bad inputs. |
 | Input | `ansible.builtin.assert` in each role plus `.test/role_contracts.yml` | Public variables are valid before mutation; destructive path and filename boundaries reject known-bad inputs. |
 | Observable state | `.test/system/verify.yml` in a disposable Arch container | Managed links, files, ownership, modes, selected content, policy JSON, and container guards match the applied configuration. |
-| Convergence | `ansible.posix.json` plus `.test/assert_ansible_convergence.py` | A second run of each playbook reports zero changes, failures, ignored failures, rescued failures, and unreachable hosts. |
+| Convergence | `ansible.posix.json` plus `.test/assert_ansible_convergence.py` | Each expected host completes tasks and reports zero changes, failures, ignored failures, rescued failures and unreachables. Missing counters fail the check. |
 
 `go-task test:system` first applies the aggregate `go-task all` order with
 package and AUR installation skipped. It then verifies observable state and
 runs the dotfiles, system, and browser-policy playbooks separately for the
-machine-readable convergence check. The aggregate and system second run use
-`CI=false`, with assertions on the actual role facts, so CI guards cannot hide
-a broken container guard.
+machine-readable convergence check. The aggregate and these second runs use
+`CI=false`, with assertions on the actual system role facts, so neither CI
+guards nor another service manager can hide a broken container guard.
+
+The container seeds an old managed cron job and an unrelated entry. After
+apply it checks that only the unrelated job remains and verifies the user
+timer and service offline. Activation and catch-up require a user manager.
 
 Before that aggregate, focused container contracts validate Chrony syntax,
 safe conflict-unit masking, and Node.js provider replacement. The native role
@@ -39,7 +43,10 @@ features, and guarded environments. These tests do not run a real VM clock or
 prove NTP synchronization after suspend.
 
 The harness exits before package installation or Ansible execution unless
-`systemd-detect-virt` confirms that it is running inside a container.
+Docker's `/.dockerenv` exists and `systemd-detect-virt` reports a container.
+The latter alone also accepts a PID namespace on the workstation. The container
+reads a copy of the tracked and non-ignored files, so ignored files stay out and
+later edits cannot change a running test.
 
 The package manifest is checked against the current Arch package database in a
 single query. This is an upstream compatibility check, not a reproducible unit
@@ -61,9 +68,9 @@ not prove the resulting state.
 [pytest](https://docs.pytest.org/en/stable/explanation/goodpractices.html) is the
 single Python test runner. `pyproject.toml` owns discovery and imports; `uv.lock`
 owns resolved dependencies. Use plain functions and assertions, parameterize
-independent input cases, and reuse built-in temporary-path, monkeypatch, and
-capture fixtures. Shared fixtures live in `.test/conftest.py`; specialized setup
-stays beside its tests. Do not add a base-class hierarchy or a second runner.
+independent input cases and use built-in fixtures for temporary paths, environment
+and output capture. Share bounded CLI calls, isolated Git setup and executable
+stubs in `.test/conftest.py`. Keep specialized setup beside its tests.
 
 Follow [Google Python conventions](https://google.github.io/styleguide/pyguide.html)
 for naming, imports, readable functions, and useful docstrings. Ruff owns
@@ -81,9 +88,8 @@ versions or upgrade dependencies during a test run.
 
 ## CI Execution
 
-On pull requests, GitHub Actions first validates the current title through the
-shared local commitlint action. It then runs `go-task ci:static`: whitespace,
-instruction references, pre-commit hooks, Python regression tests,
+GitHub Actions first runs `go-task ci:static`: whitespace, instruction
+references, pre-commit hooks, Python regression tests,
 Ansible semantics and lint, and native role contracts. Ruff and Pylint use the
 locked project environment. The same task is part of `go-task verify:fast`, so
 CI does not maintain a second implementation of those checks.
@@ -95,13 +101,19 @@ successful critical path while avoiding integration minutes on lint failures.
 Path filters select Neovim, disposable Arch convergence, and Linux/macOS user
 installation checks. Scheduled runs cover rolling Arch dependencies even
 without repository changes; pushes to master retain post-merge verification.
-A final `ci` job fails on upstream failure or cancellation while accepting
-deliberate path skips.
+The user installation check applies the dotfiles to an isolated home twice,
+without sudo. It requires an installed link and zero changes on the second pass.
+On macOS it also runs the payload tests, because the system Bash there is still
+version 3.2.
+The static job publishes one decision per integration job, read by that job's
+condition and by the final `ci` job, which fails unless every result matches its
+decision. A newer commit cancels the previous run of the same PR; runs on master
+are never canceled, because path selection covers only the pushed range.
 
-The separate required `pr-title` check also uses the shared action and handles
-title edits without rerunning integration. After correcting an initially invalid
-title, rerun the failed CI workflow. The action reads the current title from the
-GitHub API, so a rerun does not validate stale event text.
+The separate required `pr-title` check alone validates the title, so correcting
+it needs no CI rerun and an invalid title does not hold back CI results. The
+action reads the current title from the GitHub API, so a rerun does not validate
+stale event text.
 
 Optional review automation runs after successful `ci` and is not one of its
 prerequisites. Review availability cannot create a cycle or replace validation.

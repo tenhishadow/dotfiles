@@ -15,8 +15,9 @@ browser policy changes remain explicit opt-ins. The former
 - `git`, `go-task`, and `uv`
 - Arch Linux and `sudo` for the opt-in system and policy layers
 - Docker for full local validation
-- Node.js 24.x (24.11.0 or newer) and npm for repository validation; Node.js
-  20.18.1 or newer and npm for the managed Codex/MCP runtimes
+- Node.js and npm for repository validation; `go-task doctor` checks the version
+  required by the pinned Renovate. Node.js 20.18.1 or newer and npm for the
+  managed Codex/MCP runtimes
 - Go and Neovim for the complete local dependency-upgrade workflow
 
 On Arch Linux:
@@ -34,20 +35,25 @@ The default task checks these prerequisites but never installs them or invokes
 ```bash
 git clone https://github.com/tenhishadow/dotfiles.git "$HOME/.dotfiles"
 cd "$HOME/.dotfiles"
-go-task dotfiles:check
-go-task
+go-task dotfiles:plan   # what would change, conflicts first
+go-task dotfiles:check  # full dry run; stops on the same conflicts
+go-task                 # apply
+go-task dotfiles:plan   # every path now reads "keep"
 ```
 
-`go-task` runs `playbook_install.yml` only. It validates mappings, links
-payloads from `dotfiles/` into `$HOME`, and removes only explicitly listed
+`go-task` runs `playbook_install.yml` only. It checks every destination before
+the first write and stops with the full list when a file, directory, or link
+there is not its own. [Adoption](docs/adoption.md#existing-files) explains how
+to keep such a file, for example the `~/.bashrc` of a new account. The run then
+links payloads from `dotfiles/` into `$HOME` and removes only explicitly listed
 legacy symlinks that resolve into the repository payload.
 
-Before using this repository on another account or fork, review that inventory
-file. Before any privileged apply, inspect the read-only reports:
+Before using this repository on another account or fork, review
+`inventory/host_vars/this_host/dotfiles.yml`. Before any privileged apply,
+inspect the read-only reports:
 
 ```bash
 go-task doctor
-go-task dotfiles:plan
 go-task system:report
 go-task browser-policies:report
 ```
@@ -74,8 +80,9 @@ remain discoverable with `go-task --list`; internal helpers stay hidden.
 | `go-task` | Apply user-level dotfiles only. |
 | `go-task all` | Apply user dotfiles, system configuration, and policies in order. |
 | `go-task dotfiles:check` | Dry-run the user-level playbook with diff output. |
-| `go-task dotfiles:plan` | Report current mapping destinations and cleanup paths. |
-| `go-task doctor` | Report resolved tool paths and versions; fail when mandatory local or Codex runtime components are unavailable. |
+| `go-task dotfiles:plan` | Preview paths, timer enablement and legacy cron removal, conflicts first; add `-- --strict` to fail on a conflict. |
+| `go-task update` | List incoming changes to live files, fast-forward the clone, and apply user-level dotfiles; `dotfiles-update` runs it from any directory. |
+| `go-task doctor` | Report tool paths, versions, and readiness for the user install, repository validation, system layers, and agent tools; fail when the user install is not ready, or any group with `-- --strict`. |
 | `go-task system:check` | Dry-run the opt-in Arch workstation playbook. |
 | `go-task system` | Apply the opt-in Arch workstation playbook. |
 | `go-task system:list` | List system playbook tasks. |
@@ -255,6 +262,6 @@ Python and npm locks, Neovim plugins, hooks, Actions, and repository tools.
 Renovate's competing PR producer is disabled. `go-task deps-upgrade` performs
 the same refresh locally without committing or pushing. See
 [Dependency Updates](docs/dependency-updates.md) for coverage, compatibility
-boundaries, and the GitHub App setup needed to publish automated PRs.
+boundaries, and the `RELEASE_TOKEN` setup needed to publish automated PRs.
 [Contributing](CONTRIBUTING.md) defines branches, PR titles, squash merges,
 labels, and release behavior for people and AI agents.

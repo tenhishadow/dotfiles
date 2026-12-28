@@ -14,7 +14,9 @@ system_nodejs_package: nodejs-lts-krypton
 system_aur_build_packages:
   - base-devel
   - git
+  - go
 system_pacman_config_path: /etc/pacman.conf
+system_multilib_db_path: /var/lib/pacman/sync/multilib.db
 system_reflector_package: reflector
 system_reflector_config_path: /etc/xdg/reflector/reflector.conf
 system_reflector_timer_name: reflector.timer

@@ -1,0 +1,105 @@
+---
+# Only links need their raw target. Follow directory links for owner and mode.
+- name: Dotfiles | Inspect existing destinations
+  ansible.builtin.stat:
+    path: "{{ dotfiles_path }}"
+    follow: "{{ dotfiles_path is directory and dotfiles_path not in dotfiles_destinations }}"
+    get_checksum: false
+    get_attributes: false
+    get_mime: false
+  loop: >-
+    {{
+      (dotfiles_plan_directories | select('directory') | list
+       + dotfiles_baseline_files | map(attribute='dest') | select('file') | list
+       + dotfiles_links | map(attribute='dest') | select('link') | list) | unique
+    }}
+  loop_control:
+    loop_var: dotfiles_path
+  register: dotfiles_inspection
+
+- name: Dotfiles | Classify destinations
+  ansible.builtin.set_fact:
+    dotfiles_plan: >-
+      {%- set ns = namespace(plan=[], cleared=(), places=[]) -%}
+      {%- set root = dotfiles_location | realpath -%}
+      {%- set stats = dict(dotfiles_inspection.results | map(attribute='dotfiles_path')
+            | zip(dotfiles_inspection.results | map(attribute='stat'))) -%}
+      {%- set legacy = dict(dotfiles_legacy_directory_links | map(attribute='dest')
+            | zip(dotfiles_legacy_directory_links)) -%}
+      {%- set managed = dotfiles_plan_directories + dotfiles_cleanup + dotfiles_destinations + legacy.keys() | list -%}
+      {%- for group, entries in dotfiles_plan_sources.items() -%}
+      {%-   for item in entries -%}
+      {%-     set path = item if item is string else item.dest -%}
+      {%-     set kind = 'legacy' if group == 'directory' and path in legacy and path is link else group -%}
+      {%-     set entry = legacy[path] if kind == 'legacy' else item -%}
+      {%-     set info = stats.get(path, {}) -%}
+      {%-     set target = path | realpath -%}
+      {%-     set backup = path ~ '.before-dotfiles' -%}
+      {%-     set hidden = (path ~ '/').startswith(ns.cleared) -%}
+      {%-     set place = (path | dirname | realpath) ~ '/' ~ (path | basename) -%}
+      {%-     set state =
+                'missing' if hidden
+                else 'managed under another name' if place in ns.places
+                else 'missing' if path is not link_exists
+                else 'own' if path is link and entry is not string
+                  and (info.lnk_target | default('') == dotfiles_location ~ '/' ~ entry.payload
+                       if kind == 'link'
+                       else target == (root ~ '/' ~ entry.payload) | realpath)
+                else 'repository' if path is link
+                  and (target.startswith(root ~ '/') or (kind == 'directory' and target == root))
+                else 'link' if path is link
+                  and (kind != 'directory' or path is not directory)
+                else 'owned by another user, not writable, or not searchable'
+                  if info and (dotfiles_owner | string not in [info.uid | string, info.pw_name | default('')]
+                    or (info.isdir and not (info.wusr and info.xusr)))
+                else 'directory' if path is directory
+                else 'file' if path is file
+                else 'special file' -%}
+      {%-     set action = dotfiles_plan_actions[kind][state]
+                | default(dotfiles_plan_actions[kind].other) -%}
+      {%-     if action == 'conflict' and path in dotfiles_adopt_paths and place not in ns.places
+                and backup is not link_exists and backup not in managed
+                and (place ~ '.before-dotfiles') not in ns.places -%}
+      {%-       set action = 'adopt' -%}
+      {%-       set ns.places = ns.places + [place ~ '.before-dotfiles'] -%}
+      {%-     endif -%}
+      {%-     if kind in ['link', 'copy'] -%}
+      {%-       set ns.places = ns.places + [place] -%}
+      {%-     endif -%}
+      {%-     if action in ['adopt', 'conflict', 'remove'] -%}
+      {%-       set ns.cleared = ns.cleared + (path ~ '/',) -%}
+      {%-     endif -%}
+      {%-     if action -%}
+      {%-       set ns.plan = ns.plan + [
+                  ({} if entry is string else entry) | combine({
+                    'path': path,
+                    'kind': kind,
+                    'action': action,
+                    'backup': backup,
+                    'hidden': hidden or action in ['adopt', 'remove'],
+                    'found': 'link to ' ~ target
+                      if state in ['own', 'repository', 'link'] else state,
+                  })
+                ] -%}
+      {%-     endif -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ ns.plan }}
+  vars:
+    # Parents come first: whatever is below a path that has to go counts as missing.
+    # Cleanup comes last: a linked directory can lead it to a managed path.
+    dotfiles_plan_sources:
+      directory: >-
+        {{ dotfiles_plan_directories
+           | union(dotfiles_legacy_directory_links | map(attribute='dest') | select('link') | list)
+           | sort }}
+      link: "{{ dotfiles_links }}"
+      copy: "{{ dotfiles_baseline_files }}"
+      cleanup: "{{ dotfiles_cleanup }}"
+    # "other" covers the states that a row does not name; "" needs no action.
+    dotfiles_plan_actions:
+      legacy: { missing: create, own: remove, other: conflict }
+      directory: { missing: create, directory: "", other: conflict }
+      link: { missing: create, own: keep, repository: update, other: conflict }
+      copy: { missing: create, own: migrate, file: keep, other: conflict }
+      cleanup: { repository: remove, other: "" }

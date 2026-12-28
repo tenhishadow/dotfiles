@@ -41,7 +41,6 @@ browser_policies_chromium_base_policies:
   BrowserGuestModeEnabled: false
   DefaultBrowserSettingEnabled: false
   BlockThirdPartyCookies: true
-  SafeBrowsingExtendedReportingEnabled: false
   QuicAllowed: true
   RemoteDebuggingAllowed: false
   DefaultIdleDetectionSetting: 2
@@ -56,7 +55,7 @@ browser_policies_chromium_base_policies:
   FeedbackSurveysEnabled: false
   UserFeedbackAllowed: false
   BasicAuthOverHttpEnabled: false
-  SafeBrowsingProtectionLevel: "1"
+  SafeBrowsingProtectionLevel: 1
   DisableSafeBrowsingProceedAnyway: false
   DefaultNotificationsSetting: 2
   SafeBrowsingSurveysEnabled: false
@@ -100,18 +99,42 @@ browser_policies_firefox_base_policies:
   DisableFeedbackCommands: true
   DisableRemoteImprovements: true
   DisableFirefoxAccounts: true
-  DisablePocket: true
   PasswordManagerEnabled: false
   AutofillAddressEnabled: false
   AutofillCreditCardEnabled: false
+  SearchSuggestEnabled: false
+  NetworkPrediction: false
+  FirefoxSuggest:
+    OnlineEnabled: false
+    WebSuggestions: false
+    SponsoredSuggestions: false
+    Locked: true
   FirefoxHome:
     SponsoredTopSites: false
     SponsoredPocket: false
     Pocket: false
-    Snippets: false
+    Stories: false
+    SponsoredStories: false
+    Weather: false
+    Locked: true
   UserMessaging:
     ExtensionRecommendations: false
+    FeatureRecommendations: false
+    UrlbarInterventions: false
+    FirefoxLabs: false
+    MoreFromMozilla: false
     SkipOnboarding: true
+    Locked: true
+  AIControls:
+    Default:
+      Value: blocked
+      Locked: true
+    Translations:
+      Value: available
+      Locked: false
+    PDFAltText:
+      Value: available
+      Locked: false
 
 browser_policies_firefox_extension_settings: {}
 
@@ -125,10 +148,11 @@ browser_policies_thunderbird_base_policies:
   NetworkPrediction: false
   OfferToSaveLogins: false
   PasswordManagerEnabled: false
-  InAppNotification_Disabled: true
-  InAppNotification_DonationEnabled: false
-  InAppNotification_SurveyEnabled: false
-  InAppNotification_MessageEnabled: false
+  InAppNotification:
+    Disabled: true
+    DonationEnabled: false
+    SurveyEnabled: false
+    MessageEnabled: false
 
 browser_policies_thunderbird_extension_settings: {}
 
@@ -140,6 +164,9 @@ browser_policies_thunderbird_targets:
 browser_policies_vscode_base_policies:
   TelemetryLevel: "off"
   EnableFeedback: false
+  CopilotOtelEnabled: false
+  CopilotOtelCaptureContent: false
+  CopilotSessionSync: false
 
 browser_policies_vscode_allowed_extensions: {}
 

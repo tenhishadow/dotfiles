@@ -5,78 +5,28 @@
       - ansible_facts.user_id != system_root_user
     fail_msg: "AUR packages must be built by a non-root user."
     quiet: true
-  when:
-    - system_can_manage_aur | bool
-  tags:
-    - aur
 
-- name: AUR | Check yay package
-  ansible.builtin.command:
-    cmd: "pacman -Qq {{ system_aur_helper_package }}"
-  register: system_aur_helper_package_query
-  changed_when: false
-  failed_when: false
-  when:
-    - system_can_manage_aur | bool
-  tags:
-    - aur
-
-- name: AUR | Check yay binary
+- name: AUR | Check helper binary
   ansible.builtin.stat:
     path: "{{ system_aur_helper_binary_path }}"
   register: system_aur_helper_binary_stat
-  when:
-    - system_can_manage_aur | bool
-  tags:
-    - aur
 
-- name: AUR | Install build dependencies
-  become: true
-  ansible.builtin.package:
-    name: "{{ system_aur_build_packages }}"
-    state: present
-  when:
-    - system_can_manage_aur | bool
-    - (system_aur_helper_package_query.rc | default(1)) != 0
-    - not (system_aur_helper_binary_stat.stat.exists | default(false))
-  tags:
-    - aur
-
-- name: AUR | Ensure build root
-  ansible.builtin.file:
-    path: "{{ system_aur_build_root }}"
-    state: directory
-    mode: "0755"
-  when:
-    - system_can_manage_aur | bool
-    - (system_aur_helper_package_query.rc | default(1)) != 0
-    - not (system_aur_helper_binary_stat.stat.exists | default(false))
-  tags:
-    - aur
-
-- name: AUR | Clone yay repository
-  ansible.builtin.git:
-    repo: "{{ system_aur_helper_repo }}"
-    dest: "{{ system_aur_helper_build_dir }}"
-    version: "{{ system_aur_helper_ref }}"
-    update: true
-  when:
-    - system_can_manage_aur | bool
-    - (system_aur_helper_package_query.rc | default(1)) != 0
-    - not (system_aur_helper_binary_stat.stat.exists | default(false))
-  tags:
-    - aur
-
-- name: AUR | Build and install yay
+- name: AUR | Query helper package
   ansible.builtin.command:
-    cmd: makepkg --syncdeps --install --noconfirm --needed
-    chdir: "{{ system_aur_helper_build_dir }}"
-    creates: "{{ system_aur_helper_binary_path }}"
-  environment:
-    PACMAN: sudo pacman
+    argv: [pacman, -T, --, "{{ system_aur_helper_package }}"]
+  register: system_aur_helper_query
+  changed_when: false
+  # As in makepkg, 127 reports an unsatisfied name. A pacman that cannot load
+  # exits 127 as well, so the name has to be in the answer.
+  failed_when: >-
+    system_aur_helper_query.rc != 0
+    and (system_aur_helper_query.rc != 127
+         or system_aur_helper_query.stdout_lines != [system_aur_helper_package])
+  when: not system_aur_helper_binary_stat.stat.exists
+
+- name: AUR | Run helper bootstrap tasks
+  ansible.builtin.import_tasks:
+    file: aur-bootstrap.yml
   when:
-    - system_can_manage_aur | bool
-    - (system_aur_helper_package_query.rc | default(1)) != 0
-    - not (system_aur_helper_binary_stat.stat.exists | default(false))
-  tags:
-    - aur
+    - not system_aur_helper_binary_stat.stat.exists
+    - system_aur_helper_query.rc == 127

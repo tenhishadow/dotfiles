@@ -6,13 +6,7 @@
       - dotfiles_group is string or dotfiles_group is number
       - dotfiles_directory_mode is string
       - dotfiles_home != "/"
-      - dotfiles_nvim_restore_cron_enabled is boolean
-      - dotfiles_cron_path is string
-      - dotfiles_cron_path | length > 0
-      - dotfiles_nvim_restore_cron_name is string
-      - dotfiles_nvim_restore_cron_name | length > 0
-      - dotfiles_nvim_restore_cron_job is string
-      - dotfiles_nvim_restore_cron_job | length > 0
+      - dotfiles_nvim_restore_timer_enabled is boolean
       - dotfiles_legacy_cron_names is sequence
       - dotfiles_legacy_cron_names is not string
       - dotfiles_directories is sequence
@@ -25,10 +19,10 @@
       - dotfiles_baseline_files is not string
       - dotfiles_cleanup_paths is sequence
       - dotfiles_cleanup_paths is not string
+      - dotfiles_adopt_paths is sequence
+      - dotfiles_adopt_paths is not string
     fail_msg: "dotfiles role variables are invalid."
     quiet: true
-  tags:
-    - configs
 
 - name: Dotfiles | Validate path variables
   ansible.builtin.assert:
@@ -46,17 +40,9 @@
     - dotfiles_ssh_dir
     - dotfiles_ssh_config_dir
     - dotfiles_crontab_path
-    - dotfiles_flock_path
-    - dotfiles_nvim_path
-    - dotfiles_pam_environment_path
-    - dotfiles_nvim_state_dir
-    - dotfiles_nvim_restore_log_path
-    - dotfiles_nvim_restore_lock_path
   loop_control:
     loop_var: dotfiles_path
     label: "{{ dotfiles_path }}"
-  tags:
-    - configs
 
 - name: Dotfiles | Validate extra directories
   ansible.builtin.assert:
@@ -88,207 +74,98 @@
   loop_control:
     loop_var: dotfiles_directory
     label: "{{ dotfiles_directory.path | default('invalid directory entry') }}"
-  tags:
-    - configs
 
-- name: Dotfiles | Validate legacy directory links
+- name: Dotfiles | Validate payload mappings
   ansible.builtin.assert:
     that:
-      - dotfiles_legacy_link is mapping
-      - dotfiles_legacy_link.name is defined
-      - dotfiles_legacy_link.name is string
-      - dotfiles_legacy_link.name is regex('^[a-z0-9_]+$')
-      - dotfiles_legacy_link.payload is defined
-      - dotfiles_legacy_link.payload is string
-      - dotfiles_legacy_link.payload | length > 0
-      - dotfiles_legacy_link.payload is not regex('^/')
-      - dotfiles_legacy_link.payload is not regex('(^|/)\\.\\.(/|$)')
-      - dotfiles_legacy_link.dest is defined
-      - dotfiles_legacy_link.dest is string
-      - dotfiles_legacy_link.dest is regex('^/')
-      - dotfiles_legacy_relative_dest != "."
-      - dotfiles_legacy_relative_dest is not regex('^\\.\\.(/|$)')
-      - >-
-        [dotfiles_home, dotfiles_legacy_relative_dest] | path_join
-        == dotfiles_legacy_link.dest
-    fail_msg: >-
-      Invalid legacy directory link:
-      {{ dotfiles_legacy_link | to_nice_json }}
+      - dotfiles_entry is mapping
+      - dotfiles_entry.name is string and dotfiles_entry.name is match('^[a-z0-9_]+$')
+      - dotfiles_entry.payload is string and dotfiles_entry.payload | length > 0
+      - dotfiles_entry.payload is not match('^/')
+      - dotfiles_entry.payload is not search('(^|/)\.\.(/|$)')
+      - dotfiles_entry.dest is string and dotfiles_entry.dest is match('^/')
+      - dotfiles_relative_dest != '.'
+      - dotfiles_relative_dest is not match('^\.\.(/|$)')
+      - "[dotfiles_home, dotfiles_relative_dest] | path_join == dotfiles_entry.dest"
+      - dotfiles_entry.mode is not defined or dotfiles_entry.mode is string
+    fail_msg: "Invalid dotfiles mapping: {{ dotfiles_entry | to_nice_json }}"
     quiet: true
   vars:
-    dotfiles_legacy_relative_dest: >-
-      {{ dotfiles_legacy_link.dest | relpath(dotfiles_home) }}
-  loop: "{{ dotfiles_legacy_directory_links }}"
+    dotfiles_relative_dest: "{{ dotfiles_entry.dest | relpath(dotfiles_home) }}"
+  loop: "{{ dotfiles_links + dotfiles_baseline_files + dotfiles_legacy_directory_links }}"
   loop_control:
-    loop_var: dotfiles_legacy_link
-    label: "{{ dotfiles_legacy_link.name | default('invalid legacy link') }}"
-  tags:
-    - configs
-
-- name: Dotfiles | Validate link mappings
-  ansible.builtin.assert:
-    that:
-      - dotfiles_link is mapping
-      - dotfiles_link.name is defined
-      - dotfiles_link.name is string
-      - dotfiles_link.name is regex('^[a-z0-9_]+$')
-      - dotfiles_link.payload is defined
-      - dotfiles_link.payload is string
-      - dotfiles_link.payload | length > 0
-      - dotfiles_link.payload is not regex('^/')
-      - dotfiles_link.payload is not regex('(^|/)\\.\\.(/|$)')
-      - dotfiles_link.dest is defined
-      - dotfiles_link.dest is string
-      - dotfiles_link.dest is regex('^/')
-      - dotfiles_link_relative_dest != "."
-      - dotfiles_link_relative_dest is not regex('^\.\.(/|$)')
-      - >-
-        [dotfiles_home, dotfiles_link_relative_dest] | path_join
-        == dotfiles_link.dest
-    fail_msg: "Invalid dotfiles mapping entry: {{ dotfiles_link | to_nice_json }}"
-    quiet: true
-  vars:
-    dotfiles_link_relative_dest: >-
-      {{ dotfiles_link.dest | relpath(dotfiles_home) }}
-  loop: "{{ dotfiles_mapping }}"
-  loop_control:
-    loop_var: dotfiles_link
-    label: "{{ dotfiles_link.name | default('invalid link mapping') }}"
-  tags:
-    - configs
-
-- name: Dotfiles | Validate baseline files
-  ansible.builtin.assert:
-    that:
-      - dotfiles_baseline_file is mapping
-      - dotfiles_baseline_file.name is defined
-      - dotfiles_baseline_file.name is string
-      - dotfiles_baseline_file.name is regex('^[a-z0-9_]+$')
-      - dotfiles_baseline_file.payload is defined
-      - dotfiles_baseline_file.payload is string
-      - dotfiles_baseline_file.payload | length > 0
-      - dotfiles_baseline_file.payload is not regex('^/')
-      - dotfiles_baseline_file.payload is not regex('(^|/)\\.\\.(/|$)')
-      - dotfiles_baseline_file.dest is defined
-      - dotfiles_baseline_file.dest is string
-      - dotfiles_baseline_file.dest is regex('^/')
-      - dotfiles_baseline_relative_dest != "."
-      - dotfiles_baseline_relative_dest is not regex('^\\.\\.(/|$)')
-      - >-
-        [dotfiles_home, dotfiles_baseline_relative_dest] | path_join
-        == dotfiles_baseline_file.dest
-      - dotfiles_baseline_file.mode is not defined or dotfiles_baseline_file.mode is string
-    fail_msg: "Invalid dotfiles baseline file: {{ dotfiles_baseline_file | to_nice_json }}"
-    quiet: true
-  vars:
-    dotfiles_baseline_relative_dest: >-
-      {{ dotfiles_baseline_file.dest | relpath(dotfiles_home) }}
-  loop: "{{ dotfiles_baseline_files }}"
-  loop_control:
-    loop_var: dotfiles_baseline_file
-    label: "{{ dotfiles_baseline_file.name | default('invalid baseline file') }}"
-  tags:
-    - configs
+    loop_var: dotfiles_entry
+    label: "{{ dotfiles_entry.name | default('invalid mapping') }}"
 
 - name: Dotfiles | Validate destination boundaries
   ansible.builtin.assert:
     that:
-      - >-
-        (dotfiles_mapping + dotfiles_baseline_files)
-        | rejectattr('dest', 'equalto', dotfiles_managed_entry.dest)
-        | map(attribute='dest')
-        | select(
-            'match',
-            '^' ~ (dotfiles_managed_entry.dest | regex_escape) ~ '/'
-          )
-        | list
-        | length == 0
-    fail_msg: "Overlapping dotfiles destination: {{ dotfiles_managed_entry.dest }}"
+      - dotfiles_overlapping_paths | length == 0
+    fail_msg: "Overlapping dotfiles destination: {{ dotfiles_overlapping_paths | join(', ') }}"
     quiet: true
-  loop: "{{ dotfiles_mapping + dotfiles_baseline_files }}"
-  loop_control:
-    loop_var: dotfiles_managed_entry
-    label: "{{ dotfiles_managed_entry.name }}"
-  tags:
-    - configs
+  vars:
+    dotfiles_overlapping_paths: "{{ dotfiles_destinations | intersect(dotfiles_plan_directories) }}"
 
 - name: Dotfiles | Validate mapping uniqueness
   ansible.builtin.assert:
     that:
-      - >-
-        dotfiles_mapping | map(attribute='name') | list | length
-        == dotfiles_mapping | map(attribute='name') | unique | list | length
-      - >-
-        dotfiles_mapping | map(attribute='dest') | list | length
-        == dotfiles_mapping | map(attribute='dest') | unique | list | length
-      - >-
-        dotfiles_baseline_files | map(attribute='name') | list | length
-        == dotfiles_baseline_files | map(attribute='name') | unique | list | length
-      - >-
-        dotfiles_baseline_files | map(attribute='dest') | list | length
-        == dotfiles_baseline_files | map(attribute='dest') | unique | list | length
-      - >-
-        (dotfiles_mapping + dotfiles_baseline_files)
-        | map(attribute='dest') | list | length
-        == (dotfiles_mapping + dotfiles_baseline_files)
-        | map(attribute='dest') | unique | list | length
-      - >-
-        dotfiles_cleanup_paths | length
-        == dotfiles_cleanup_paths | unique | list | length
-      - >-
-        dotfiles_legacy_directory_links | map(attribute='name') | list | length
-        == dotfiles_legacy_directory_links
-        | map(attribute='name') | unique | list | length
-      - >-
-        dotfiles_legacy_directory_links | map(attribute='dest') | list | length
-        == dotfiles_legacy_directory_links
-        | map(attribute='dest') | unique | list | length
-    fail_msg: >-
-      Dotfiles mappings, legacy directory links, baseline files, and cleanup
-      paths must be unique.
+      - dotfiles_links | unique(attribute='name') | length == dotfiles_links | length
+      - dotfiles_baseline_files | unique(attribute='name') | length == dotfiles_baseline_files | length
+      - dotfiles_destinations | unique | length == dotfiles_destinations | length
+      - dotfiles_cleanup | unique | length == dotfiles_cleanup | length
+      - dotfiles_legacy_directory_links | unique(attribute='name') | length == dotfiles_legacy_directory_links | length
+      - dotfiles_legacy_directory_links | unique(attribute='dest') | length == dotfiles_legacy_directory_links | length
+      - dotfiles_directories | unique(attribute='path') | length == dotfiles_directories | length
+    fail_msg: Dotfiles names and destinations must be unique within their group.
     quiet: true
-  tags:
-    - configs
 
 - name: Dotfiles | Validate cleanup paths
   ansible.builtin.assert:
     that:
-      - dotfiles_cleanup_path is string
-      - dotfiles_cleanup_path is regex('^/')
+      - dotfiles_cleanup_path is string and dotfiles_cleanup_path is match('^/')
       - dotfiles_cleanup_relative_path != "."
-      - dotfiles_cleanup_relative_path is not regex('^\.\.(/|$)')
+      - dotfiles_cleanup_relative_path is not match('^\.\.(/|$)')
+      - "[dotfiles_home, dotfiles_cleanup_relative_path] | path_join == dotfiles_cleanup_path"
+      - dotfiles_cleanup_path not in dotfiles_plan_directories
+      - dotfiles_cleanup_path not in dotfiles_destinations
       - >-
-        [dotfiles_home, dotfiles_cleanup_relative_path] | path_join
-        == dotfiles_cleanup_path
-      - >-
-        (dotfiles_mapping + dotfiles_baseline_files)
-        | map(attribute='dest')
-        | select(
-            'match',
-            '^' ~ (dotfiles_cleanup_path | regex_escape) ~ '(/|$)'
-          )
-        | list
-        | length == 0
-      - >-
-        (dotfiles_mapping + dotfiles_baseline_files) | length == 0
-        or dotfiles_cleanup_path is not regex(
-          '^(?:' ~ dotfiles_managed_destination_pattern ~ ')(/|$)'
-        )
+        dotfiles_destinations | length == 0 or
+        dotfiles_cleanup_path is not match('^(?:' ~ dotfiles_destination_pattern ~ ')/')
     fail_msg: "Invalid dotfiles cleanup path: {{ dotfiles_cleanup_path }}"
     quiet: true
   vars:
-    dotfiles_cleanup_relative_path: >-
-      {{ dotfiles_cleanup_path | relpath(dotfiles_home) }}
-    dotfiles_managed_destination_pattern: >-
-      {{
-        (dotfiles_mapping + dotfiles_baseline_files)
-        | map(attribute='dest')
-        | map('regex_escape')
-        | join('|')
-      }}
-  loop: "{{ dotfiles_cleanup_paths }}"
+    dotfiles_cleanup_relative_path: "{{ dotfiles_cleanup_path | relpath(dotfiles_home) }}"
+    dotfiles_destination_pattern: "{{ dotfiles_destinations | map('regex_escape') | join('|') }}"
+  loop: "{{ dotfiles_cleanup }}"
   loop_control:
     loop_var: dotfiles_cleanup_path
-    label: "{{ dotfiles_cleanup_path }}"
-  tags:
-    - configs
+
+- name: Dotfiles | Validate restore unit mappings
+  ansible.builtin.assert:
+    that: dotfiles_timer_managed
+    fail_msg: "Restore requires both user units in {{ dotfiles_config_dir }}/systemd/user."
+    quiet: true
+  when: dotfiles_nvim_restore_timer_enabled
+
+- name: Dotfiles | Validate payload sources
+  ansible.builtin.assert:
+    that:
+      - dotfiles_invalid_payloads | length == 0
+    fail_msg: "Invalid payload sources: {{ dotfiles_invalid_payloads | join(', ') }}"
+    quiet: true
+  vars:
+    dotfiles_invalid_payloads: >-
+      {%- set ns = namespace(paths=[]) -%}
+      {%- for test, entries in {
+            'exists': dotfiles_links,
+            'file': dotfiles_baseline_files,
+            'directory': dotfiles_legacy_directory_links,
+          }.items() -%}
+      {%-   for entry in entries -%}
+      {%-     set path = dotfiles_location ~ '/' ~ entry.payload -%}
+      {%-     if [path] | reject(test) | list or (test != 'exists' and path is link) -%}
+      {%-       set ns.paths = ns.paths + [path] -%}
+      {%-     endif -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ ns.paths }}

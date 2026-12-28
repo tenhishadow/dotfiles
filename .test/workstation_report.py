@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import grp
+import json
 import os
 import pwd
 import re
@@ -16,19 +17,21 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOTFILES_VARS = ROOT / "inventory/host_vars/this_host/dotfiles.yml"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
-DOCTOR_REQUIRED_TOOLS = (
-    ("uv", ("--version",)),
-    ("git", ("--version",)),
-    ("go-task", ("--version",)),
-    ("node", ("--version",)),
-    ("npm", ("--version",)),
-    ("codex", ("--version",)),
-    ("codex-context7-mcp", ("--version",)),
-    ("codex-playwright-mcp", ("--version",)),
-)
+# Tools and the read-only Taskfile check of each group.
+DOCTOR_GROUPS = {
+    "User Install": (("uv", "git"), "deps-os"),
+    "Repository Validation": (
+        ("node", "npm", "stylua", "nvim"),
+        "deps-renovate",
+    ),
+    "System Layers": ((), "deps-os-system"),
+    "Agent Tools": (
+        ("codex", "codex-context7-mcp", "codex-playwright-mcp"),
+        "deps-codex",
+    ),
+}
 DOCTOR_HOST_TOOLS = (
     ("docker", ("--version",)),
     ("crontab", ("-V",)),
@@ -47,6 +50,18 @@ DOCTOR_MANAGED_USER_TOOLS = (
     ("pip", ("--version",)),
     ("mcp-grafana", ("--version",)),
 )
+
+# The dotfiles role decides each action; riskier actions come first.
+PLAN_ACTIONS = {
+    "conflict": "not managed here, apply stops before the first change",
+    "adopt": "moved to *.before-dotfiles, then replaced",
+    "migrate": "repository link replaced by a local copy",
+    "remove": "stale repository link or cron entry",
+    "update": "repository link pointed at its current payload",
+    "create": "missing, will be added",
+    "skip": "cannot be applied yet",
+    "keep": "already in place",
+}
 
 # Managed paths owned by the Ansible roles. They are duplicated here on purpose
 # to keep this report dependency-light (stdlib only). check_managed_paths.py
@@ -81,10 +96,6 @@ BROWSER_POLICY_PATHS = [
 ]
 
 
-class ReportError(Exception):
-    """Expected report input error."""
-
-
 def run_check(command: list[str], timeout: int = 5) -> tuple[bool, str]:
     try:
         result = subprocess.run(
@@ -96,8 +107,12 @@ def run_check(command: list[str], timeout: int = 5) -> tuple[bool, str]:
         )
     except (FileNotFoundError, subprocess.TimeoutExpired) as error:
         return False, str(error)
-    output = (result.stdout or result.stderr).strip()
-    return result.returncode == 0, output
+    ok = result.returncode == 0
+    # A failed command explains itself on stderr. In GitHub Actions a failed
+    # Task also prints an annotation on stdout.
+    streams = (result.stdout, result.stderr)
+    first, second = streams if ok else reversed(streams)
+    return ok, (first or second).strip()
 
 
 def section(title: str) -> None:
@@ -166,172 +181,27 @@ def print_tool_group(
     return unavailable
 
 
-def known_dotfiles_vars() -> dict[str, str]:
-    home = Path.home()
-    config_home = home / ".config"
-    ssh_dir = home / ".ssh"
-    nvim_state = home / ".local/state/nvim"
-    return {
-        "dotfiles_home": str(home),
-        "dotfiles_config_dir": str(config_home),
-        "dotfiles_bashrc_dir": str(home / ".bashrc.d"),
-        "dotfiles_gnupg_dir": str(home / ".gnupg"),
-        "dotfiles_ssh_dir": str(ssh_dir),
-        "dotfiles_ssh_config_dir": str(ssh_dir / "config.d"),
-        "dotfiles_nvim_state_dir": str(nvim_state),
-        "dotfiles_nvim_restore_log_path": str(nvim_state / "lazy-restore.log"),
-        "dotfiles_nvim_restore_lock_path": str(
-            nvim_state / "lazy-restore.lock"
-        ),
-    }
-
-
-def render_value(value: str) -> str:
-    value = value.strip().strip('"').strip("'")
-    variables = known_dotfiles_vars()
-
-    def replace(match: re.Match[str]) -> str:
-        key = match.group(1).strip()
-        return variables.get(key, match.group(0))
-
-    return re.sub(r"\{\{\s*([^}]+?)\s*\}\}", replace, value)
-
-
-def unresolved(value: str) -> bool:
-    return "{{" in value or "}}" in value
-
-
-def inventory_section(line: str) -> str | None:
-    section_headers = {
-        "dotfiles_directories:": "directories",
-        "dotfiles_mapping:": "mapping",
-        "dotfiles_baseline_files:": "baseline",
-        "dotfiles_cleanup_paths:": "cleanup",
-    }
-    return section_headers.get(line)
-
-
-def parse_dotfiles_inventory() -> tuple[
-    list[dict[str, str]], list[dict[str, str]], list[str], list[str]
-]:
-    """Parse the current simple dotfiles host vars shape.
-
-    This intentionally supports only the repository's current
-    dotfiles_directories, dotfiles_mapping, dotfiles_baseline_files, and
-    dotfiles_cleanup_paths list structure. It is a read-only report helper,
-    not a general YAML parser.
-    """
-    if not DOTFILES_VARS.is_file():
-        raise ReportError(f"{DOTFILES_VARS}: missing")
-
-    mappings: list[dict[str, str]] = []
-    baselines: list[dict[str, str]] = []
-    directories: list[str] = []
-    cleanup: list[str] = []
-    current_section = ""
-    current_mapping: dict[str, str] | None = None
-    mapping_sections = {"mapping": mappings, "baseline": baselines}
-
-    for raw_line in DOTFILES_VARS.read_text(encoding="utf-8").splitlines():
-        line = raw_line.rstrip()
-        if not line or line.lstrip().startswith("#"):
-            continue
-        next_section = inventory_section(line)
-        if next_section:
-            current_section = next_section
-            current_mapping = None
-            continue
-
-        stripped = line.strip()
-        if current_section == "directories" and stripped.startswith("- path:"):
-            directories.append(render_value(stripped.split(":", 1)[1]))
-            continue
-        if current_section == "cleanup" and stripped.startswith("- "):
-            cleanup.append(render_value(stripped[2:]))
-            continue
-        if current_section not in {"mapping", "baseline"}:
-            continue
-        if stripped.startswith("- name:"):
-            current_mapping = {"name": stripped.split(":", 1)[1].strip()}
-            mapping_sections[current_section].append(current_mapping)
-            continue
-        if current_mapping is None or ":" not in stripped:
-            continue
-        key, value = stripped.split(":", 1)
-        if key in {"payload", "dest"} or (
-            current_section == "baseline" and key == "mode"
-        ):
-            current_mapping[key] = render_value(value)
-
-    return mappings, baselines, directories, cleanup
-
-
-def print_symlink_mapping(mapping: dict[str, str]) -> None:
-    name = mapping.get("name", "unnamed")
-    missing_keys = sorted({"payload", "dest"} - mapping.keys())
-    if missing_keys:
-        print(f"{name}: invalid mapping (missing {', '.join(missing_keys)})")
-        return
-    dest_value = mapping["dest"]
-    payload_value = mapping["payload"]
-    if unresolved(dest_value) or unresolved(payload_value):
-        print(f"{name}: unresolved template ({payload_value} -> {dest_value})")
-        return
-    dest = Path(dest_value)
-    payload = ROOT / "dotfiles" / payload_value
-    if dest.is_symlink() and dest.resolve() == payload.resolve():
-        state = "managed symlink"
-    elif dest.exists() or dest.is_symlink():
-        state = "conflict or existing path"
-    else:
-        state = "missing"
-    print(f"{name}: {dest} -> {state}")
-
-
-def print_baseline_file(baseline: dict[str, str]) -> None:
-    name = baseline.get("name", "unnamed")
-    missing_keys = sorted({"payload", "dest"} - baseline.keys())
-    if missing_keys:
-        print(f"{name}: invalid baseline (missing {', '.join(missing_keys)})")
-        return
-    dest_value = baseline["dest"]
-    payload_value = baseline["payload"]
-    if unresolved(dest_value) or unresolved(payload_value):
-        print(f"{name}: unresolved template ({payload_value} -> {dest_value})")
-        return
-    dest = Path(dest_value)
-    payload = ROOT / "dotfiles" / payload_value
-    if dest.is_symlink() and dest.resolve() == payload.resolve():
-        state = "legacy managed symlink (will migrate to a local copy)"
-    elif dest.is_symlink():
-        state = "conflict or existing path"
-    elif dest.is_file():
-        state = "present (local changes preserved)"
-    elif dest.exists():
-        state = "conflict or existing path"
-    else:
-        state = "missing (will seed a local copy)"
-    print(f"{name}: {dest} -> {state}")
-
-
-def print_path_group(title: str, paths: list[str]) -> None:
-    section(title)
-    for path in paths:
-        if unresolved(path):
-            print(f"{path}: unresolved template")
-            continue
-        print(f"{path}: {status(Path(path))}")
-
-
-def print_doctor() -> list[str]:
+def print_doctor(task_exe: str) -> dict[str, list[str]]:
+    """Print the host report; return what each group still needs."""
     os_release = read_os_release()
     section("Host")
     print(f"os: {os_release.get('PRETTY_NAME', 'unknown')}")
     print(f"user: {getpass.getuser()}")
     print(f"home: {Path.home()}")
+    print(tool_version_line(task_exe))
 
-    section("Required Tools")
-    unavailable = print_tool_group(DOCTOR_REQUIRED_TOOLS)
+    missing = {}
+    for title, (tools, check) in DOCTOR_GROUPS.items():
+        section(title)
+        missing[title] = print_tool_group(
+            tuple((tool, ("--version",)) for tool in tools)
+        )
+        ok, detail = run_check(
+            [task_exe, "--silent", "--dir", str(ROOT), check], timeout=30
+        )
+        print(f"{check}: {'passed' if ok else detail}")
+        if not ok:
+            missing[title].append(detail.partition("\n")[0])
 
     section("Optional Host Tools")
     print_tool_group(DOCTOR_HOST_TOOLS)
@@ -350,21 +220,26 @@ def print_doctor() -> list[str]:
         "available" if systemctl_path and systemd_ok else "unavailable"
     )
     print(f"systemd runtime: {systemd_state}")
-    return unavailable
+
+    section("Result")
+    for title, items in missing.items():
+        print(f"{title}: {', '.join(items) or 'ready'}")
+    return missing
 
 
-def print_dotfiles_plan() -> None:
-    mappings, baselines, directories, cleanup = parse_dotfiles_inventory()
-    section("Dotfiles Destinations")
-    for mapping in mappings:
-        print_symlink_mapping(mapping)
-
-    section("Baseline Files (copy once; local changes preserved)")
-    for baseline in baselines:
-        print_baseline_file(baseline)
-
-    print_path_group("Extra Directories", directories)
-    print_path_group("Explicit Cleanup Paths", cleanup)
+def print_dotfiles_plan(path: Path) -> int:
+    """Print the plan written by the role; return the number of conflicts."""
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    groups = {action: [] for action in PLAN_ACTIONS}
+    for entry in entries:
+        groups[entry["action"]].append(entry)
+    print(", ".join(f"{len(group)} {name}" for name, group in groups.items()))
+    for action, group in groups.items():
+        if group:
+            section(f"{action.capitalize()}: {PLAN_ACTIONS[action]}")
+        for entry in group:
+            print(f"{entry['path']} ({entry['found']})")
+    return len(groups["conflict"])
 
 
 def print_system_report() -> None:
@@ -438,27 +313,40 @@ def main() -> int:
             "browser-policies-report",
         ),
     )
+    parser.add_argument(
+        "--plan",
+        type=Path,
+        help="plan file for dotfiles-plan; go-task dotfiles:plan supplies it",
+    )
+    parser.add_argument(
+        "--task-exe",
+        default="go-task",
+        help="Go Task binary for doctor; go-task doctor passes its own",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="fail on any doctor group that is not ready, not only the user "
+        "install, or on a dotfiles-plan conflict",
+    )
     args = parser.parse_args()
 
-    try:
-        if args.report == "doctor":
-            unavailable = print_doctor()
-            if unavailable:
-                print(
-                    "mandatory components unavailable: "
-                    + ", ".join(unavailable),
-                    file=sys.stderr,
-                )
-                return 1
-        elif args.report == "dotfiles-plan":
-            print_dotfiles_plan()
-        elif args.report == "system-report":
-            print_system_report()
-        elif args.report == "browser-policies-report":
-            print_browser_policies_report()
-    except ReportError as error:
-        print(f"report error: {error}", file=sys.stderr)
-        return 1
+    if args.report == "doctor":
+        missing = print_doctor(args.task_exe)
+        required = missing if args.strict else ("User Install",)
+        failed = [title for title in required if missing[title]]
+        if failed:
+            print(f"not ready: {', '.join(failed)}", file=sys.stderr)
+            return 1
+    elif args.report == "dotfiles-plan":
+        if args.plan is None:
+            parser.error("dotfiles-plan needs --plan")
+        if print_dotfiles_plan(args.plan) and args.strict:
+            return 1
+    elif args.report == "system-report":
+        print_system_report()
+    elif args.report == "browser-policies-report":
+        print_browser_policies_report()
     return 0
 
 

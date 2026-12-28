@@ -1,9 +1,9 @@
 ---
 - name: Browser Policies | Apply managed policies
   hosts: this_host
-  # Connection is local via inventory; the play escalates because every policy
-  # file is written under /etc.
-  become: true
+  # The play runs unprivileged, so the role can reject an unsupported system
+  # before the first escalation. Connection is local via inventory.
+  become: false
   gather_facts: true
   roles:
     - role: browser_policies

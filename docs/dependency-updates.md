@@ -75,13 +75,21 @@ the normal CI checks.
 
 Dependency resolution and publication run on separate runners. The first can
 execute downloaded tools and Neovim plugins but receives no write credential.
-It uploads only the dependency patch. The publication job checks out the same
-trusted revision and accepts only existing, regular dependency files. In CI
+It uploads the complete diff of tracked files. The publication job checks out
+the same trusted revision and accepts only existing, regular files on its
+dependency list; any other changed file stops publication by name. In CI
 workflow and composite-action files, only action digests, their version comments,
 and annotated bootstrap versions may change; triggers, permissions, commands,
 and action repository paths must remain identical. The job applies the patch
-without executing updated repository code, then creates the PR using the App
-token.
+without executing updated repository code, then creates the PR using
+`RELEASE_TOKEN`.
+
+An expired or revoked token fails the Release Please run or the weekly
+`publish` job. Replace the secret, then rerun the failed jobs, or dispatch the
+weekly workflow again once its one-day patch artifact has expired. A repeated
+run does not create duplicates: the weekly PR has one fixed branch, which each
+run rebuilds and force-pushes, and Release Please reads its state from tags,
+releases, and labels. Do not add manual commits to that branch.
 
 ## Extending Coverage
 

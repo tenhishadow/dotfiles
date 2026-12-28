@@ -24,3 +24,14 @@ jobs:
           token: ${{ secrets.RELEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # Release Please skips a merged release PR with an edited body and passes.
+      - name: Check out the committed version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require a published release of the committed version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r '.["."]' .release-please-manifest.json)"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = false

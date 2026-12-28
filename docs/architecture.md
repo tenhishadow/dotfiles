@@ -15,7 +15,7 @@ the layer model.
 
 | Layer | Entry points | Purpose |
 | ----- | ------------ | ------- |
-| User dotfiles | `go-task`, `playbook_install.yml`, `roles/dotfiles/` | Link managed files from `dotfiles/` into `$HOME` and remove only listed legacy symlinks that resolve into the repository payload. |
+| User dotfiles | `go-task`, `playbook_install.yml`, `roles/dotfiles/` | Link managed files from `dotfiles/` into `$HOME`, refuse to start while a destination is not repository-owned, and remove only listed legacy symlinks that resolve into the repository payload. |
 | System workstation | `go-task system:check`, `go-task system`, `playbook_system.yml`, `roles/system/` | Check or apply the opt-in Arch Linux workstation layer. |
 | Browser, Thunderbird, and VS Code policies | `go-task browser-policies:check`, `go-task browser-policies`, `playbook_browser_policies.yml`, `roles/browser_policies/` | Check or apply opt-in system policy files under `/etc`. |
 | All opt-in apply | `go-task all` | Apply user dotfiles, system workstation, and browser policy layers in order. |
@@ -41,7 +41,7 @@ outside that operation. See [the system role](../roles/system/README.md#periodic
 | Arch bare metal or laptop | Supported | Supported; physical-only tasks are explicit and timesyncd is the time backend | Supported | Local check/apply paths and role validation |
 | Arch virtual machine | Supported | Supported; hardware tasks are skipped and Chrony is the time backend | Supported | Backend contract assertions; service activation and resume recovery require a real guest |
 | Arch container | Supported for integration tests | Container-safe subset only; systemd, Docker daemon, SSHD, sysctl, AUR, and hardware branches are skipped | Supported | `go-task test:system` first apply, assertions, and zero-change second apply |
-| Ubuntu or macOS | User layer only | Unsupported | Unsupported | Default-playbook CI matrix |
+| Ubuntu or macOS | User layer only | Rejected before any change | Rejected before any change | Default-playbook CI matrix |
 
 The container test proves convergence only for branches that can safely run in
 an unprivileged container. A real VM or host is required to exercise systemd,
@@ -51,8 +51,10 @@ the branches appear covered.
 
 When time management and the host-class backend are enabled on a manageable
 systemd host, the system role selects exactly one time daemon: Chrony on virtual
-machines and `systemd-timesyncd` on physical hosts. It unmasks the selected
-service and stops and masks other known NTP daemons. A disabled applicable
+machines and `systemd-timesyncd` on physical hosts. The `time` tag covers both
+configuration and service management. The shared drop-in tasks render the
+timesyncd configuration in this phase and journald separately. The role unmasks
+the selected service and stops and masks other known NTP daemons. A disabled applicable
 backend, containers, and CI select no daemon. The native role contract proves
 selection logic; only a real host can prove service activation and clock
 synchronization. Containers share their host's clock, and the role skips
@@ -79,6 +81,8 @@ Gemini CLI without copying the engineering contract.
 ## Safety Model
 
 - The default `go-task` path runs `playbook_install.yml` only and is sudo-free.
+- The user role classifies every destination before its first write. The refusal,
+  every replacement or removal, and `go-task dotfiles:plan` use that one list.
 - Privileged workstation and policy layers require explicit commands.
 - `go-task all` is an explicit privileged aggregate apply target, not the
   default workflow.
@@ -89,7 +93,7 @@ Gemini CLI without copying the engineering contract.
 - Cleanup and removal paths should stay explicit, narrow, and reviewable.
 - The user layer owns the opt-in
   [Neovim restore contract](../roles/dotfiles/README.md#neovim-restore), including
-  canonical lockfile ownership and background failure reporting.
+  user timer enablement, lockfile ownership and journal reporting.
 - Check mode is available for privileged layers through `go-task system:check`
   and `go-task browser-policies:check`.
 - Read-only reports are available through `go-task doctor`,

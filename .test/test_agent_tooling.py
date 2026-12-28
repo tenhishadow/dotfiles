@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 
-PACKAGE_DIRS = (
-    "dotfiles/.local/share/codex-cli/locked",
-    "dotfiles/.local/share/codex-mcp/context7",
-    "dotfiles/.local/share/codex-mcp/playwright",
+LAUNCHERS = {
+    "codex": ("codex-cli/locked", "codex"),
+    "codex-context7-mcp": ("codex-mcp/context7", "context7-mcp"),
+    "codex-playwright-mcp": ("codex-mcp/playwright", "playwright-mcp"),
+}
+# System runtimes the launcher falls back to, in order.
+FALLBACK_RUNTIMES = (
+    "/usr/local/bin/codex",
+    "/usr/bin/codex",
+    "/opt/homebrew/bin/codex",
 )
 
 
@@ -24,6 +31,80 @@ def test_managed_configs_parse_to_mappings(repo_root: Path, suffix):
         data = path.read_text(encoding="utf-8")
         parsed = tomllib.loads(data) if suffix == "toml" else json.loads(data)
         assert isinstance(parsed, dict), path.name
+
+
+def test_launcher_and_bootstrap_disable_optional_reporting(
+    repo_root: Path, tmp_path: Path, run_command, write_script
+):
+    """The launcher must also protect existing, owner-managed installations."""
+    payload = repo_root / "dotfiles"
+    example = tomllib.loads(
+        (payload / ".codex/config.example.toml").read_text(encoding="utf-8")
+    )
+    binary = tmp_path / ".local/share/codex-cli/locked/node_modules/.bin/codex"
+    write_script(
+        binary,
+        f"#!{sys.executable}\n"
+        "import json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+    )
+    original = ["exec", "--", "a single argument", ""]
+    result = run_command(
+        [payload / ".local/bin/codex", *original],
+        env={"HOME": str(tmp_path)},
+        check=True,
+        timeout=5,
+    )
+    args = json.loads(result.stdout)
+    assert args[-len(original) :] == original
+    defaults = args[: -len(original)]
+    assert defaults
+    assert len(defaults) % 2 == 0
+    assert all(flag == "-c" for flag in defaults[::2])
+    effective = tomllib.loads("\n".join(defaults[1::2]))
+    for config in (effective, example):
+        assert config["check_for_update_on_startup"] is False
+        assert config["analytics"]["enabled"] is False
+        assert config["feedback"]["enabled"] is False
+        otel = config["otel"]
+        for key in ("exporter", "trace_exporter", "metrics_exporter"):
+            assert otel[key] == "none"
+        assert otel["log_user_prompt"] is False
+        assert otel["tool_result"]["max_bytes"] == 0
+
+
+@pytest.mark.parametrize("launcher", LAUNCHERS)
+def test_launchers_use_the_directory_that_holds_the_linked_lockfiles(
+    repo_root: Path, tmp_path: Path, run_command, write_script, launcher
+):
+    """The role links fixed paths, and Codex drops XDG variables for MCP."""
+    package, command = LAUNCHERS[launcher]
+    home = tmp_path / "home with spaces"
+    binary = home / ".local/share" / package / "node_modules/.bin" / command
+    write_script(binary, '#!/bin/sh\nprintf "%s\\n" "$0"\n')
+    result = run_command(
+        [repo_root / "dotfiles/.local/bin" / launcher, "resume"],
+        env={"HOME": str(home), "XDG_DATA_HOME": str(tmp_path / "other")},
+        check=True,
+        timeout=5,
+    )
+    assert result.stdout == f"{binary}\n"
+
+
+@pytest.mark.skipif(
+    any(Path(path).exists() for path in FALLBACK_RUNTIMES),
+    reason="a system Codex fallback exists on this host",
+)
+def test_launcher_without_any_runtime_points_to_the_install_task(
+    repo_root: Path, tmp_path: Path, run_command
+):
+    result = run_command(
+        [repo_root / "dotfiles/.local/bin/codex", "exec", "hello"],
+        env={"HOME": str(tmp_path)},
+        timeout=5,
+    )
+    assert result.returncode == 127
+    assert result.stdout == ""
+    assert "go-task codex:install" in result.stderr
 
 
 def test_ponytail_is_explicit_only(repo_root: Path):
@@ -63,11 +144,11 @@ def test_ponytail_deploys_as_files_and_removes_the_legacy_directory_link(
     )
 
 
-@pytest.mark.parametrize("directory", PACKAGE_DIRS)
+@pytest.mark.parametrize("directory", [path for path, _ in LAUNCHERS.values()])
 def test_package_locks_match_manifests_and_have_integrity(
     repo_root: Path, directory
 ):
-    package_dir = repo_root / directory
+    package_dir = repo_root / "dotfiles/.local/share" / directory
     manifest = json.loads((package_dir / "package.json").read_text())
     lock = json.loads((package_dir / "package-lock.json").read_text())
     dependencies = manifest["dependencies"]

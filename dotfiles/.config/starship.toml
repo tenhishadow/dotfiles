@@ -25,18 +25,18 @@ style             = "green bold"
 format            = "[$hostname]($style) "
 
 [directory]
-style             = "blue bold"
+style             = "bright-blue bold"
 
 [git_branch]
 format            = "[$symbol$branch(:$remote_branch) ]($style)"
 style             = "cyan"
 symbol            = ''
-truncation_length = 300
+truncation_length = 32
 
 [git_status]
-format            = "[[(*$conflicted$untracked$modified$staged$renamed$deleted)](218) ($ahead_behind$stashed)]($style)"
+format            = "([[(*$conflicted$untracked$modified$staged$renamed$deleted)](218)$ahead_behind$stashed]($style) )"
 style             = "cyan"
-conflicted        = "​"
+conflicted        = "~$count"
 untracked         = "​"
 modified          = "​"
 staged            = "​"
@@ -46,7 +46,7 @@ stashed           = "≡"
 
 [git_state]
 format            = '\([$state( $progress_current/$progress_total)]($style)\) '
-style             = "bright-black"
+style             = "bold"
 
 [cmd_duration]
 format            = "[$duration]($style) "
@@ -54,6 +54,9 @@ style             = "yellow"
 
 [python]
 format            = "[$virtualenv]($style) "
-style             = "bright-black"
+style             = "white"
 detect_extensions = []
 detect_files      = []
+
+[character]
+error_symbol      = "[!❯](bright-red bold)"

@@ -8,6 +8,15 @@ end
 
 local errors = {}
 
+-- Counted per kind, so a green run also shows how much of it was skipped.
+local results = {}
+
+local function record(kind, result, detail)
+  results[kind] = results[kind] or {}
+  results[kind][result] = (results[kind][result] or 0) + 1
+  log(("%s: %s %s"):format(kind, result, detail))
+end
+
 if string.lower(vim.env.NVIM_TS_INSTALL or "auto") == "required" then
   local marker = vim.fn.stdpath("state") .. "/treesitter_install_ok"
   if vim.fn.filereadable(marker) ~= 1 then
@@ -109,28 +118,15 @@ local function get_matching_client(bufnr, expected)
       end
     end
   end
-  return clients[1]
 end
 
-local function wait_for_lsp(bufnr, expected, timeout_ms)
-  if not vim.lsp then
-    return false
-  end
-  local function has_client()
-    local clients = get_clients(bufnr)
-    if not expected or #expected == 0 then
-      return #clients > 0
-    end
-    for _, c in ipairs(clients) do
-      for _, name in ipairs(expected) do
-        if c.name == name then
-          return true
-        end
-      end
-    end
-    return false
-  end
-  return vim.wait(timeout_ms or 8000, has_client, 100)
+local function wait_for_lsp(bufnr, expected)
+  local client
+  vim.wait(8000, function()
+    client = get_matching_client(bufnr, expected)
+    return client ~= nil
+  end, 100)
+  return client
 end
 
 local function pick_candidate(candidates)
@@ -212,9 +208,12 @@ local function run_lsp_keymaps(bufnr, test_name)
   end
 end
 
+-- Servers that answered a request with content from the open file.
+local answered_servers = {}
+
 local function run_lsp_request(bufnr, client, test)
-  local req = test.lsp and test.lsp.request or nil
-  if not req or not client then
+  local req = test.lsp.request
+  if not req then
     return
   end
   local method = req.method or "textDocument/hover"
@@ -222,7 +221,7 @@ local function run_lsp_request(bufnr, client, test)
     if req.required then
       add_error("LSP request " .. reason .. " for " .. test.name .. ": " .. method)
     else
-      log("LSP: skip " .. test.name .. " (" .. reason .. ": " .. method .. ")")
+      record("LSP request", "skip", test.name .. " (" .. reason .. ": " .. method .. ")")
     end
   end
   if not lsp_supports(client, method) then
@@ -255,20 +254,46 @@ local function run_lsp_request(bufnr, client, test)
   end
   params.textDocument = util.make_text_document_params(bufnr)
   params.position = pos
-  local resp = vim.lsp.buf_request_sync(bufnr, method, params, req.timeout_ms or 2000)
-  if not resp then
-    request_fail("timed out")
+  -- A non-empty result is not enough: lua_ls answers "Workspace loading" while
+  -- it indexes the project.
+  local answered = vim.wait(30000, function()
+    local reply = client:request_sync(method, params, 2000, bufnr)
+    return reply ~= nil and vim.inspect(reply.result):find(req.needle, 1, true) ~= nil
+  end, 200)
+  if not answered then
+    request_fail("returned no result for " .. req.needle)
     return
   end
-  local ok = false
-  for _, r in pairs(resp) do
-    if r and r.result ~= nil then
-      ok = true
-      break
+  answered_servers[client.name] = true
+  record("LSP request", "answered", test.name .. " (" .. client.name .. ": " .. method .. ")")
+end
+
+local function get_path(tbl, path)
+  local value = tbl
+  for _, key in ipairs(path) do
+    if type(value) ~= "table" then
+      return nil
     end
+    value = value[key]
   end
-  if not ok then
-    request_fail("returned empty result")
+  return value
+end
+
+-- Compare values of the attached client's effective configuration, so a
+-- merge in config.lsp cannot silently drop an option the server must receive.
+local function run_lsp_config_checks(client, test)
+  for _, check in ipairs(test.lsp.config or {}) do
+    local actual = get_path(client.config, check.path)
+    if actual ~= check.value then
+      add_error(
+        ("LSP config %s for %s: expected %s, got %s"):format(
+          table.concat(check.path, "."),
+          test.name,
+          vim.inspect(check.value),
+          vim.inspect(actual)
+        )
+      )
+    end
   end
 end
 
@@ -278,18 +303,21 @@ local function run_lsp(test, bufnr)
   end
   local cand = pick_candidate(test.lsp.candidates)
   if not cand then
-    log("LSP: skip " .. test.name .. " (no healthy binaries)")
+    record("LSP", "skip", test.name .. " (no healthy binaries)")
     return
   end
   local expected = cand.servers or {}
-  if not wait_for_lsp(bufnr, expected, test.lsp.timeout_ms) then
+  local client = wait_for_lsp(bufnr, expected)
+  if not client then
     local label = #expected > 0 and table.concat(expected, "/") or "any"
     add_error("LSP not attached for " .. test.name .. " (expected: " .. label .. ")")
     return
   end
+  record("LSP", "attached", test.name .. " (" .. table.concat(expected, "/") .. ")")
   run_lsp_keymaps(bufnr, test.name)
-  local client = get_matching_client(bufnr, expected)
+  run_lsp_config_checks(client, test)
   run_lsp_request(bufnr, client, test)
+  return client
 end
 
 local function run_format(bufnr, test)
@@ -297,27 +325,23 @@ local function run_format(bufnr, test)
   if not conform or type(conform.list_formatters) ~= "function" then
     return
   end
+  -- Conform lists only installed formatters here.
   local formatters = conform.list_formatters(bufnr)
-  if not formatters or #formatters == 0 then
-    return
-  end
-  local has_available = false
-  for _, f in ipairs(formatters) do
-    if f.available then
-      has_available = true
-      local config = conform.get_formatter_config(f.name, bufnr)
-      if config and not config.stdin then
-        -- A killed formatter must not leave scratch files beside tracked fixtures.
-        conform.formatters[f.name] = vim.tbl_extend("force", config, {
-          inherit = false,
-          tmpfile_format = vim.fn.stdpath("cache") .. "/conform/.conform.$RANDOM.$FILENAME",
-        })
-      end
+  if #formatters == 0 then
+    if #conform.list_formatters_for_buffer(bufnr) > 0 then
+      record("Format", "skip", test.name .. " (no available formatter)")
     end
-  end
-  if not has_available then
-    log("Format: skip " .. test.name .. " (no available formatter)")
     return
+  end
+  for _, f in ipairs(formatters) do
+    local config = conform.get_formatter_config(f.name, bufnr)
+    if config and not config.stdin then
+      -- A killed formatter must not leave scratch files beside tracked fixtures.
+      conform.formatters[f.name] = vim.tbl_extend("force", config, {
+        inherit = false,
+        tmpfile_format = vim.fn.stdpath("cache") .. "/conform/.conform.$RANDOM.$FILENAME",
+      })
+    end
   end
   local completed = false
   local ok, err = pcall(conform.format, { bufnr = bufnr, async = false, quiet = true }, function(format_error)
@@ -331,6 +355,7 @@ local function run_format(bufnr, test)
   elseif not completed then
     add_error("Formatter did not complete for " .. test.name)
   else
+    record("Format", "ran", test.name)
     vim.bo[bufnr].modified = false
   end
 end
@@ -411,7 +436,7 @@ local function run_treesitter(bufnr, test)
     if strict then
       add_error("Treesitter not available for " .. test.name)
     else
-      log("Treesitter: skip " .. test.name .. " (module missing)")
+      record("Treesitter", "skip", test.name .. " (module missing)")
     end
     return
   end
@@ -435,7 +460,7 @@ local function run_treesitter(bufnr, test)
     if strict then
       add_error("Treesitter parser missing for " .. test.name .. " (" .. lang .. ")")
     else
-      log("Treesitter: skip " .. test.name .. " (missing parser: " .. lang .. ")")
+      record("Treesitter", "skip", test.name .. " (missing parser: " .. lang .. ")")
     end
     return
   end
@@ -444,10 +469,12 @@ local function run_treesitter(bufnr, test)
     if strict then
       add_error("Treesitter parser failed for " .. test.name .. " (" .. lang .. ")")
     else
-      log("Treesitter: skip " .. test.name .. " (parser failed: " .. lang .. ")")
+      record("Treesitter", "skip", test.name .. " (parser failed: " .. lang .. ")")
     end
   elseif not vim.treesitter.highlighter.active[bufnr] then
     add_error("Treesitter highlighting is inactive for " .. test.name .. " (" .. lang .. ")")
+  else
+    record("Treesitter", "active", test.name .. " (" .. lang .. ")")
   end
 end
 
@@ -507,6 +534,19 @@ local function run_vimwiki_command_check()
   vim.bo[bufnr].modified = false
   pcall(vim.api.nvim_buf_delete, bufnr, { force = true })
   vim.fn.delete(wiki_root, "rf")
+end
+
+local function run_lazy_option_checks()
+  local ok_lazy_config, lazy_config = pcall(require, "lazy.core.config")
+  if not ok_lazy_config then
+    add_error("Lazy config unavailable for option checks")
+    return
+  end
+  -- The update checker would poll every plugin repository in the background.
+  local checker = lazy_config.options and lazy_config.options.checker or {}
+  if checker.enabled ~= false then
+    add_error("lazy.nvim update checker is enabled")
+  end
 end
 
 local function run_plugin_checks()
@@ -834,14 +874,69 @@ local function run_executable_utils_tests()
   end
 end
 
+-- Ask the server itself: names alone do not tell Helm values from a manifest.
+local function run_yaml_schema_checks()
+  if not has_any({ "yaml-language-server" }) then
+    record("YAML schema", "skip", "(no yaml-language-server)")
+    return
+  end
+  local root = vim.fn.tempname()
+  local dir = root .. "/k8s/"
+  vim.fn.mkdir(dir .. "my (old) chart", "p")
+  vim.fn.mkdir(dir .. "myoldchart", "p")
+  vim.fn.writefile({ "apiVersion: v2", "name: demo", "version: 0.1.0" }, dir .. "my (old) chart/Chart.yaml")
+  vim.fn.writefile({ "replicaCount: 1" }, dir .. "my (old) chart/values.yaml")
+  for _, name in ipairs({ "values-api.yaml", "myoldchart/values.yaml" }) do
+    vim.fn.writefile({ "apiVersion: v1", "kind: ConfigMap" }, dir .. name)
+  end
+
+  -- The values file joins a running server, whose schemas must then still
+  -- apply to the manifest.
+  for _, case in ipairs({
+    { "values-api.yaml", true },
+    { "my (old) chart/values.yaml", false },
+    { "myoldchart/values.yaml", true },
+  }) do
+    local name, expected = unpack(case)
+    local bufnr = open_file(dir .. name)
+    local client = wait_for_lsp(bufnr, { "yamlls" })
+    if client then
+      -- Exercise real association priorities with local schema content.
+      client.handlers["vscode/content"] = function()
+        return "{}"
+      end
+      client:notify("yaml/registerContentRequest", {})
+    end
+    local settled = client
+      and vim.wait(10000, function()
+        local reply = client:request_sync("yaml/get/jsonSchema", vim.uri_from_bufnr(bufnr), 2000, bufnr)
+        if not (reply and type(reply.result) == "table") then
+          return false
+        end
+        return vim.iter(reply.result):any(function(schema)
+          return schema.uri:find("kubernetes", 1, true)
+        end) == expected
+      end, 200)
+    if settled then
+      record("YAML schema", "checked", name)
+    else
+      add_error(("Kubernetes schema for %s: expected %s"):format(name, expected))
+    end
+  end
+  vim.cmd("silent! %bwipeout!")
+  vim.fn.delete(root, "rf")
+end
+
 dofile(base_root .. "/treesitter_runtime.lua")(add_error)
 run_mason_utils_tests()
 run_executable_utils_tests()
 run_vimwiki_command_check()
+run_lazy_option_checks()
 run_plugin_checks()
 run_tool_inventory_checks()
 run_save_behavior_checks()
 run_markdown_scope_test()
+run_yaml_schema_checks()
 
 local tests = {
   {
@@ -899,6 +994,9 @@ local tests = {
       candidates = {
         { servers = { "yamlls" }, binaries = { "yaml-language-server" } },
       },
+      config = {
+        { path = { "settings", "yaml", "schemaStore", "enable" }, value = false },
+      },
     },
   },
   {
@@ -909,6 +1007,12 @@ local tests = {
     lsp = {
       candidates = {
         { servers = { "yamlls" }, binaries = { "yaml-language-server" } },
+      },
+      -- Hover needs a downloaded schema; symbols come from the open buffer.
+      request = {
+        method = "textDocument/documentSymbol",
+        needle = "metadata",
+        required = true,
       },
     },
   },
@@ -1132,11 +1236,15 @@ local tests = {
       candidates = {
         { servers = { "ts_ls", "tsserver" }, binaries = { "typescript-language-server" } },
       },
+      config = {
+        { path = { "init_options", "disableAutomaticTypingAcquisition" }, value = true },
+        -- lspconfig's default must survive the deep merge in config.lsp.
+        { path = { "init_options", "hostInfo" }, value = "neovim" },
+      },
       request = {
         method = "textDocument/hover",
         needle = "foo",
         required = false,
-        timeout_ms = 5000,
       },
     },
   },
@@ -1206,12 +1314,29 @@ for _, test in ipairs(tests) do
     if test.ft and not ft_matches(ft, test.ft) then
       add_error("Filetype mismatch for " .. test.name .. ": expected " .. ft_label(test.ft) .. ", got " .. ft)
     end
-    run_lsp(test, bufnr)
+    local client = run_lsp(test, bufnr)
     run_treesitter(bufnr, test)
     run_format(bufnr, test)
     run_lint(bufnr, test)
+    if client and client:is_stopped() then
+      add_error("Language server exited for " .. test.name .. ": " .. client.name)
+    end
     vim.bo[bufnr].modified = false
   end
+end
+
+for _, server in ipairs(vim.split(vim.env.NVIM_LSP_REQUIRED or "", "%s+", { trimempty = true })) do
+  if not answered_servers[server] then
+    add_error("Required language server did not answer: " .. server)
+  end
+end
+
+for kind, counts in vim.spairs(results) do
+  local parts = {}
+  for result, count in vim.spairs(counts) do
+    table.insert(parts, count .. " " .. result)
+  end
+  log(("Summary: %s: %s"):format(kind, table.concat(parts, ", ")))
 end
 
 if #errors > 0 then

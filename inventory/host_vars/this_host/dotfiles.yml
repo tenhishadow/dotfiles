@@ -1,5 +1,5 @@
 ---
-dotfiles_nvim_restore_cron_enabled: true
+dotfiles_nvim_restore_timer_enabled: true
 
 dotfiles_directories:
   - path: "{{ dotfiles_bashrc_dir }}"
@@ -11,6 +11,12 @@ dotfiles_legacy_directory_links:
     dest: "{{ dotfiles_home }}/.agents/skills/ponytail"
 
 dotfiles_mapping:
+  - name: nvim_restore_service
+    payload: .config/systemd/user/dotfiles-nvim-restore.service
+    dest: "{{ dotfiles_config_dir }}/systemd/user/dotfiles-nvim-restore.service"
+  - name: nvim_restore_timer
+    payload: .config/systemd/user/dotfiles-nvim-restore.timer
+    dest: "{{ dotfiles_config_dir }}/systemd/user/dotfiles-nvim-restore.timer"
   - name: bashrc
     payload: .bashrc
     dest: "{{ dotfiles_home }}/.bashrc"
@@ -26,9 +32,6 @@ dotfiles_mapping:
   - name: gitignore
     payload: .gitignore
     dest: "{{ dotfiles_home }}/.gitignore"
-  - name: gemini_settings
-    payload: .gemini/settings.json
-    dest: "{{ dotfiles_home }}/.gemini/settings.json"
   - name: terraformrc
     payload: .terraformrc
     dest: "{{ dotfiles_home }}/.terraformrc"
@@ -119,6 +122,9 @@ dotfiles_mapping:
   - name: pip_config
     payload: .config/pip/pip.conf
     dest: "{{ dotfiles_config_dir }}/pip/pip.conf"
+  - name: httpie_config
+    payload: .config/httpie/config.json
+    dest: "{{ dotfiles_config_dir }}/httpie/config.json"
   - name: mimeapps
     payload: .config/mimeapps.list
     dest: "{{ dotfiles_config_dir }}/mimeapps.list"
@@ -212,8 +218,20 @@ dotfiles_baseline_files:
     payload: .mplayer/config
     dest: "{{ dotfiles_home }}/.mplayer/config"
     mode: "0600"
+  # Gemini CLI saves settings by renaming a temporary file over this path.
+  - name: gemini_settings
+    payload: .gemini/settings.json
+    dest: "{{ dotfiles_home }}/.gemini/settings.json"
+    mode: "0600"
+  # A new VLC profile otherwise asks with metadata network access preselected.
+  - name: vlcrc
+    payload: .config/vlc/vlcrc
+    dest: "{{ dotfiles_config_dir }}/vlc/vlcrc"
+    mode: "0600"
 
 dotfiles_cleanup_paths:
+  # Linked by early revisions; pam_env no longer reads the file by default.
+  - "{{ dotfiles_home }}/.pam_environment"
   - "{{ dotfiles_config_dir }}/nvim/init.vim"
   - "{{ dotfiles_home }}/.nvim"
   # Removed duplicate of gruvbox_dark.conf; drop the stale symlink on upgrade.

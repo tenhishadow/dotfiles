@@ -26,18 +26,34 @@ def check_recap(path: Path) -> list[str]:
         result.get("stats"), dict
     ):
         return ["Ansible JSON is missing the stats mapping"]
-    if not result["stats"]:
+    return check_stats(result["stats"]) + [
+        f"{host}: {task['task']['name']}: "
+        f"{item.get('msg') or item.get('dest') or item.get('path')}"
+        for play in result.get("plays", [])
+        for task in play["tasks"]
+        for host, outcome in task["hosts"].items()
+        for item in outcome.get("results", [outcome])
+        # Ansible drops "failed" from loop items but keeps their exception.
+        if item.get("changed") or item.get("exception")
+    ]
+
+
+def check_stats(stats: dict) -> list[str]:
+    """Require a complete successful second pass for every reported host."""
+    if not stats:
         return ["Ansible JSON contains no host stats"]
 
     violations = []
-    for host, recap in sorted(result["stats"].items()):
+    for host, recap in sorted(stats.items()):
         if not isinstance(recap, dict):
             violations.append(f"{host}: recap is not a mapping")
             continue
+        if not recap.get("ok"):
+            violations.append(f"{host}: no successful tasks")
         nonzero = {
-            counter: recap.get(counter, 0)
-            for counter in CONVERGENCE_COUNTERS
-            if recap.get(counter, 0) != 0
+            key: recap.get(key, "missing")
+            for key in CONVERGENCE_COUNTERS
+            if recap.get(key) != 0
         }
         if nonzero:
             details = ", ".join(

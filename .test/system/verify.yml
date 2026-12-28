@@ -60,6 +60,15 @@
         wrapped: false
         key: MetricsReportingEnabled
         value: false
+      # Chromium ignores this policy unless the JSON value is an integer.
+      - path: /etc/brave/policies/managed/10-dotfiles-managed.json
+        wrapped: false
+        key: SafeBrowsingProtectionLevel
+        value: 1
+      - path: /etc/chromium/policies/managed/10-dotfiles-managed.json
+        wrapped: false
+        key: SafeBrowsingProtectionLevel
+        value: 1
       - path: /etc/firefox/policies/policies.json
         wrapped: true
         key: DisableTelemetry
@@ -68,10 +77,51 @@
         wrapped: true
         key: DisableTelemetry
         value: true
+      - path: /etc/thunderbird/policies/policies.json
+        wrapped: true
+        key: InAppNotification
+        value:
+          Disabled: true
+          DonationEnabled: false
+          SurveyEnabled: false
+          MessageEnabled: false
+      - path: /etc/firefox/policies/policies.json
+        wrapped: true
+        key: FirefoxSuggest
+        value:
+          OnlineEnabled: false
+          WebSuggestions: false
+          SponsoredSuggestions: false
+          Locked: true
+      - path: /etc/firefox/policies/policies.json
+        wrapped: true
+        key: AIControls
+        value:
+          Default:
+            Value: blocked
+            Locked: true
+          Translations:
+            Value: available
+            Locked: false
+          PDFAltText:
+            Value: available
+            Locked: false
       - path: /etc/vscode/policy.json
         wrapped: false
         key: TelemetryLevel
         value: "off"
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotOtelEnabled
+        value: false
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotOtelCaptureContent
+        value: false
+      - path: /etc/vscode/policy.json
+        wrapped: false
+        key: CopilotSessionSync
+        value: false
   tasks:
     - name: Dotfiles Test | Inspect migrated Ponytail directory
       ansible.builtin.stat:
@@ -320,6 +370,38 @@
         loop_var: container_test_policy_result
         label: "{{ container_test_policy_result.container_test_policy_spec.path }}"
 
+    - name: Browser Policies Test | List Chromium policy files
+      ansible.builtin.find:
+        paths:
+          - /etc/brave/policies
+          - /etc/chromium/policies
+        recurse: true
+      register: container_test_chromium_files
+
+    # Chromium loads every file in a managed directory, so both backups of the
+    # seeded policy have to end up outside it. The third file is not a backup.
+    - name: Browser Policies Test | Verify Chromium policy files
+      ansible.builtin.assert:
+        that:
+          - >-
+            container_test_managed_files | sort == [
+              '/etc/brave/policies/managed/10-dotfiles-managed.json',
+              '/etc/chromium/policies/managed/10-dotfiles-managed.json',
+              '/etc/chromium/policies/managed/10-dotfiles-managed.json.1.2@3~',
+            ]
+          - container_test_chromium_files.matched == 5
+        fail_msg: >-
+          Unexpected Chromium policy files:
+          {{ container_test_chromium_files.files | map(attribute='path') | join(', ') }}
+        quiet: true
+      vars:
+        container_test_managed_files: >-
+          {{
+            container_test_chromium_files.files
+            | map(attribute='path')
+            | select('search', '/managed/')
+          }}
+
     - name: Browser Policies Test | Read policy files
       ansible.builtin.slurp:
         src: "{{ container_test_policy_spec.path }}"
@@ -345,7 +427,9 @@
           - >-
             container_test_policy_body[
               container_test_policy_content.container_test_policy_spec.key
-            ] == container_test_policy_content.container_test_policy_spec.value
+            ] | to_json(sort_keys=true)
+            == container_test_policy_content.container_test_policy_spec.value | to_json(sort_keys=true)
+          - "'*' not in container_test_policy_body.ExtensionSettings | default({})"
         fail_msg: >-
           Invalid policy content:
           {{ container_test_policy_content.container_test_policy_spec.path }}

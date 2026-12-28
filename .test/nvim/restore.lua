@@ -29,6 +29,10 @@ local function git(path, ...)
   return command(args)
 end
 
+local function head(path)
+  return git(path, "rev-parse", "HEAD")
+end
+
 local ok, err = xpcall(function()
   local expected_home = vim.fn.getcwd() .. "/.test/nvim/.home"
   assert(
@@ -59,7 +63,7 @@ local ok, err = xpcall(function()
   end
   write(config .. "/init.lua", 'require("config.lazy")\n')
   local lock = {
-    ["lazy.nvim"] = { branch = "main", commit = git(lazy_remote, "rev-parse", "HEAD") },
+    ["lazy.nvim"] = { branch = "main", commit = head(lazy_remote) },
   }
   local newer = {}
   local specs = {}
@@ -70,25 +74,37 @@ local ok, err = xpcall(function()
     git(remote, "config", "user.email", "fixture@example.invalid")
     git(remote, "config", "commit.gpgsign", "false")
     write(remote .. "/fixture.txt", "pinned\n")
-    git(remote, "add", "fixture.txt")
+    -- Lazy regenerates a tracked doc/tags, which must not count as a local change.
+    if name == "restore-alpha" then
+      write(remote .. "/doc/fixture.txt", "*restore-fixture*\n")
+      write(remote .. "/doc/tags", "")
+    end
+    git(remote, "add", ".")
     git(remote, "commit", "--quiet", "-m", "Pinned fixture")
-    lock[name] = { branch = "main", commit = git(remote, "rev-parse", "HEAD") }
+    lock[name] = { branch = "main", commit = head(remote) }
     write(remote .. "/fixture.txt", "newer\n")
     git(remote, "commit", "--quiet", "-am", "Newer fixture")
-    newer[name] = git(remote, "rev-parse", "HEAD")
+    newer[name] = head(remote)
     git(remote, "branch", "master")
-    specs[#specs + 1] = ("{ name = %q, url = %q, lazy = true }"):format(name, "file://" .. remote)
+    specs[#specs + 1] = { name = name, url = "file://" .. remote, lazy = true }
   end
-  write(config .. "/lua/plugins/init.lua", "return { " .. table.concat(specs, ", ") .. " }\n")
   local alpha = data .. "/restore-alpha"
   local beta = data .. "/restore-beta"
+  local plugin_file = config .. "/lua/plugins/init.lua"
+  local function write_specs(build, prelude)
+    specs[2].build = build
+    write(plugin_file, (prelude or "") .. "return " .. vim.inspect(specs) .. "\n")
+  end
+  write_specs()
   command({ "git", "clone", "--quiet", "file://" .. workspace .. "/remotes/restore-alpha", alpha })
   git(alpha, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
   local lockfile = config .. "/lazy-lock.json"
   local original = vim.json.encode(lock) .. "\n"
-  write(lockfile, original)
+  write(workspace .. "/repository/lazy-lock.json", original)
+  assert(vim.uv.fs_symlink(workspace .. "/repository/lazy-lock.json", lockfile))
 
-  local function restore(succeeds)
+  -- Without a session command, run the scheduled restore.
+  local function restore(succeeds, session)
     local output = vim.fn.system({
       "env",
       "HOME=" .. workspace .. "/home",
@@ -97,7 +113,7 @@ local ok, err = xpcall(function()
       "XDG_STATE_HOME=" .. workspace .. "/state",
       "XDG_CACHE_HOME=" .. workspace .. "/cache",
       "NVIM_APPNAME=nvim",
-      "NVIM_DOTFILES_RESTORE=1",
+      "NVIM_DOTFILES_RESTORE=" .. (session and "0" or "1"),
       "NVIM_DOTFILES_DISABLE_PLUGINS=0",
       "NVIM_USE_MASON=off",
       "GIT_CONFIG_GLOBAL=/dev/null",
@@ -110,7 +126,7 @@ local ok, err = xpcall(function()
       "30s",
       vim.v.progpath,
       "--headless",
-      "+lua require('config.restore').run()",
+      session or "+lua require('config.restore').run()",
       "+cquit",
     })
     local status = vim.v.shell_error
@@ -120,41 +136,120 @@ local ok, err = xpcall(function()
 
   restore(true)
   assert(read(lockfile) == original, "Warm restore rewrote canonical lock metadata")
-  assert(git(alpha, "rev-parse", "HEAD") == lock["restore-alpha"].commit, "Installed drift was retained")
-  assert(git(beta, "rev-parse", "HEAD") == lock["restore-beta"].commit, "Missing plugin used a newer commit")
+  assert(head(alpha) == lock["restore-alpha"].commit, "Installed drift was retained")
+  assert(head(beta) == lock["restore-beta"].commit, "Missing plugin used a newer commit")
+  -- Plugins that are at their pins need no network.
+  assert(vim.uv.fs_rename(workspace .. "/remotes", workspace .. "/offline"))
   restore(true)
   assert(read(lockfile) == original, "Repeated restore rewrote the canonical lock")
 
+  -- A failed fetch must not build the stale checkout.
+  git(beta, "checkout", "--quiet", "--detach", newer["restore-beta"])
+  local record_build = "git rev-parse HEAD >>built"
+  write_specs(record_build)
+  restore(false)
+  assert(vim.fn.filereadable(beta .. "/built") == 0, "Failed checkout still ran a build")
+  assert(vim.uv.fs_rename(workspace .. "/offline", workspace .. "/remotes"))
+
+  -- The pinned commit alone does not prove that the files are there, whether
+  -- the deletion is staged or not.
+  assert(vim.fn.delete(alpha .. "/fixture.txt") == 0)
+  restore(false)
+  git(alpha, "rm", "--quiet", "--cached", "fixture.txt")
+  restore(false)
+  git(alpha, "checkout", "HEAD", "--", "fixture.txt")
+
+  -- The repository can also move while a cold restore starts. The build must see
+  -- the validated pin, and a failed build must fail this restore and the next one.
+  local moved = vim.deepcopy(lock)
+  moved["restore-beta"].commit = newer["restore-beta"]
+  local moved_contents = vim.json.encode(moved) .. "\n"
+  write(workspace .. "/moved.json", moved_contents)
+  local move_lock = ("assert(vim.uv.fs_copyfile(%q, %q))\n"):format(workspace .. "/moved.json", lockfile)
+  for _, build in ipairs({ record_build, "echo failed; exit 1" }) do
+    local succeeds = build == record_build
+    write_specs(build, move_lock)
+    assert(vim.fn.delete(beta, "rf") == 0)
+    for _ = 1, 2 do
+      restore(succeeds)
+      write(lockfile, original)
+    end
+    if succeeds then
+      assert(read(beta .. "/built") == (lock["restore-beta"].commit .. "\n"):rep(2), "Unexpected build commits")
+    end
+  end
+  write_specs()
+
+  -- An ordinary start installs missing plugins without publishing checkout drift.
   git(alpha, "checkout", "--quiet", "--detach", newer["restore-alpha"])
   assert(vim.fn.delete(beta, "rf") == 0)
-  local plugin_specs = read(config .. "/lua/plugins/init.lua")
-  write(config .. "/lua/plugins/init.lua", "return { invalid Lua\n")
+  restore(true, "+qa")
+  assert(read(lockfile) == original, "Ordinary start rewrote the canonical lock")
+  assert(vim.fn.getftype(lockfile) == "link", "Ordinary start replaced the lockfile symlink")
+  assert(head(beta) == lock["restore-beta"].commit, "Ordinary start ignored a pin")
+  assert(vim.fn.delete(beta, "rf") == 0)
+
+  -- The repository can move while a session is open.
+  restore(
+    true,
+    ("+lua assert(vim.uv.fs_copyfile(%q, %q)); require('lazy').restore({ wait = true, show = false }); vim.cmd.qa()"):format(
+      workspace .. "/moved.json",
+      lockfile
+    )
+  )
+  assert(head(beta) == newer["restore-beta"], "A running session restored outdated pins")
+  assert(head(alpha) == lock["restore-alpha"].commit, "A running session kept checkout drift")
+  assert(read(lockfile) == moved_contents, "Restore in a session rewrote the canonical lock")
+  -- The Lazy log lets a user restore a selected commit without a published pin.
+  local missing_pin = vim.deepcopy(lock)
+  missing_pin["restore-beta"] = nil
+  local unpinned = vim.json.encode(missing_pin)
+  write(lockfile, unpinned)
+  assert(vim.fn.delete(beta, "rf") == 0)
+  restore(true, "+qa")
+  assert(read(beta .. "/fixture.txt") == "newer\n", "Cold start left an unpinned plugin empty")
+  restore(
+    true,
+    ([=[+lua
+    local plugin = require("lazy.core.config").plugins["restore-beta"]
+    local view = { render = { get_plugin = function() return plugin end } }
+    local done = false
+    vim.api.nvim_create_autocmd("User", {pattern = "LazyRestore", callback = function() done = true end})
+    require("lazy.view").restore(view, {commit = %q})
+    assert(vim.wait(5000, function() return done end))
+    vim.cmd.qa()
+  ]=]):format(lock["restore-beta"].commit:sub(1, 7))
+  )
+  assert(head(beta) == lock["restore-beta"].commit, "Lazy ignored the selected commit")
+  assert(read(lockfile) == unpinned, "Lazy published an unpinned plugin")
+  write(lockfile, original)
+  git(alpha, "checkout", "--quiet", "--detach", newer["restore-alpha"])
+  assert(vim.fn.delete(beta, "rf") == 0)
+  write(plugin_file, "return { invalid Lua\n")
   restore(false)
   assert(read(lockfile) == original, "Invalid plugin specs rewrote the canonical lock")
-  assert(git(alpha, "rev-parse", "HEAD") == newer["restore-alpha"], "Invalid specs changed installed plugins")
+  assert(head(alpha) == newer["restore-alpha"], "Invalid specs changed installed plugins")
   assert(vim.fn.isdirectory(beta) == 0, "Invalid specs installed a plugin")
-  write(config .. "/lua/plugins/init.lua", plugin_specs)
+  write_specs()
 
   assert(vim.fn.delete(lockfile) == 0)
   restore(false)
   assert(vim.fn.filereadable(lockfile) == 0, "Missing canonical lockfile was generated")
   assert(vim.fn.isdirectory(beta) == 0, "Missing lockfile installed an unpinned plugin")
-  local missing_pin = vim.deepcopy(lock)
-  missing_pin["restore-beta"] = nil
   local malformed_pin = vim.deepcopy(lock)
   malformed_pin["restore-beta"].commit = "invalid"
   local missing_bootstrap = vim.deepcopy(lock)
   missing_bootstrap["lazy.nvim"] = nil
   for _, contents in ipairs({
     "{ invalid json\n",
-    vim.json.encode(missing_pin),
+    unpinned,
     vim.json.encode(malformed_pin),
     vim.json.encode(missing_bootstrap),
   }) do
     write(lockfile, contents)
     restore(false)
     assert(read(lockfile) == contents, "Rejected lockfile was rewritten")
-    assert(git(alpha, "rev-parse", "HEAD") == newer["restore-alpha"], "Invalid pins changed installed plugins")
+    assert(head(alpha) == newer["restore-alpha"], "Invalid pins changed installed plugins")
     assert(vim.fn.isdirectory(beta) == 0, "Invalid pins installed an unpinned plugin")
   end
 
@@ -164,6 +259,11 @@ local ok, err = xpcall(function()
   write(lockfile, unavailable_contents)
   restore(false)
   assert(read(lockfile) == unavailable_contents, "Failed Git checkout rewrote the canonical lock")
+  assert(vim.fn.delete(beta, "rf") == 0)
+  assert(vim.fn.delete(workspace .. "/remotes/restore-beta", "rf") == 0)
+  git(alpha, "checkout", "--quiet", "--detach", newer["restore-alpha"])
+  restore(false)
+  assert(head(alpha) == lock["restore-alpha"].commit, "One failed plugin blocked the other pins")
 
   assert(vim.fn.delete(config .. "/init.lua") == 0)
   assert(vim.fn.delete(config .. "/lua/config/restore.lua") == 0)

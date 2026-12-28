@@ -282,7 +282,7 @@ def main() -> None:
     """Evaluate one Codex hook event from standard input."""
     try:
         event = json.load(sys.stdin)
-    except json.JSONDecodeError, OSError:
+    except (json.JSONDecodeError, OSError):
         return
     if not isinstance(event, dict):
         return

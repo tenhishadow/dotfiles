@@ -5,12 +5,14 @@ local lazy_repo = "https://github.com/folke/lazy.nvim.git"
 local lazy_path = vim.fn.stdpath("data") .. "/lazy/" .. lazy_name
 local lazy_lockfile = vim.fn.stdpath("config") .. "/lazy-lock.json"
 local text = require("utils.text")
-local spec = "plugins"
-local runtime_lockfile = lazy_lockfile
-
-if vim.env.NVIM_DOTFILES_RESTORE == "1" then
-  spec, runtime_lockfile = require("config.restore").prepare()
+local restoring = vim.env.NVIM_DOTFILES_RESTORE == "1"
+local ok_lock, pins = pcall(function()
+  return vim.json.decode(table.concat(vim.fn.readfile(lazy_lockfile), "\n"))
+end)
+if not ok_lock or type(pins) ~= "table" then
+  pins = {}
 end
+local spec = restoring and require("config.restore").prepare(pins) or "plugins"
 
 local function has_ui()
   return #vim.api.nvim_list_uis() > 0
@@ -46,35 +48,15 @@ local function run_git(args)
   return true, text.trim(output)
 end
 
-local function read_lazy_commit()
-  local ok, lines = pcall(vim.fn.readfile, lazy_lockfile)
-  if not ok or #lines == 0 then
-    return nil
-  end
-
-  local ok_json, lock = pcall(vim.fn.json_decode, table.concat(lines, "\n"))
-  if not ok_json or type(lock) ~= "table" then
-    return nil
-  end
-
-  local lazy_lock = lock[lazy_name]
-  if type(lazy_lock) ~= "table" or type(lazy_lock.commit) ~= "string" then
-    return nil
-  end
-
-  local commit = text.trim(lazy_lock.commit)
-  if commit == "" then
-    return nil
-  end
-
-  return commit
-end
-
 local function fs_stat(path)
   return (vim.uv or vim.loop).fs_stat(path)
 end
 
-local lazy_commit = read_lazy_commit()
+local pin = pins[lazy_name]
+local lazy_commit = type(pin) == "table" and type(pin.commit) == "string" and text.trim(pin.commit)
+if lazy_commit == "" then
+  lazy_commit = nil
+end
 
 if not fs_stat(lazy_path) then
   local clone_args = {
@@ -103,15 +85,8 @@ if lazy_commit then
   end
 
   if current_commit ~= lazy_commit then
-    local checkout_ok, checkout_output = run_git({
-      "git",
-      "-C",
-      lazy_path,
-      "checkout",
-      "--detach",
-      "--quiet",
-      lazy_commit,
-    })
+    local checkout = { "git", "-C", lazy_path, "checkout", "--detach", "--quiet", lazy_commit }
+    local checkout_ok, checkout_output = run_git(checkout)
 
     if not checkout_ok then
       local fetch_ok, fetch_output = run_git({
@@ -128,16 +103,7 @@ if lazy_commit then
         bootstrap_error("Failed to fetch pinned lazy.nvim commit:", fetch_output)
       end
 
-      checkout_ok, checkout_output = run_git({
-        "git",
-        "-C",
-        lazy_path,
-        "checkout",
-        "--detach",
-        "--quiet",
-        lazy_commit,
-      })
-
+      checkout_ok, checkout_output = run_git(checkout)
       if not checkout_ok then
         bootstrap_error("Failed to checkout pinned lazy.nvim commit:", checkout_output)
       end
@@ -151,8 +117,31 @@ end
 
 vim.opt.rtp:prepend(lazy_path)
 
+-- Only the isolated dependency updater may publish pins. Scheduled restores
+-- share one snapshot with bootstrap. Interactive sessions can reload the file.
+local lock = require("lazy.manage.lock")
+lock.update = function()
+  lock._loaded = false
+end
+local get_pin = lock.get
+lock.get = function(plugin)
+  if restoring then
+    return pins[plugin.name]
+  end
+  local entry = get_pin(plugin)
+  -- Lazy's log writes the selected commit into this entry. Seed it only
+  -- outside an active checkout, so new plugins still install from their specs.
+  if not entry and not plugin._.working then
+    entry = require("lazy.manage.git").info(plugin.dir)
+    lock.lock[plugin.name] = entry
+  end
+  return entry
+end
+
 require("lazy").setup(spec, {
-  lockfile = runtime_lockfile,
+  lockfile = lazy_lockfile,
+  -- Lazy only records process failures when output is captured.
+  headless = { process = false },
   local_spec = false,
   install = {
     missing = true,

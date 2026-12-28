@@ -1,14 +1,10 @@
 """Exercise weekly dependency refresh and publication boundaries."""
 
-from __future__ import annotations
-
 import json
 import os
-import subprocess
 import sys
 
 import pytest
-import yaml
 
 CI_FILES = {
     ".github/workflows/ansible.yml": (
@@ -41,15 +37,15 @@ DEPENDENCY_FILES = (
 )
 
 
+@pytest.fixture(name="workflow", scope="module")
+def _workflow(github_yaml):
+    return github_yaml("workflows/dependencies.yml")
+
+
 def test_refresh_passes_the_validation_python_to_dependency_upgrades(
-    repo_root, tmp_path, monkeypatch, run_command
+    workflow, tmp_path, github_yaml, run_command, write_script
 ):
-    workflow = yaml.safe_load(
-        (repo_root / ".github/workflows/dependencies.yml").read_text()
-    )
-    setup = yaml.safe_load(
-        (repo_root / ".github/actions/setup/action.yml").read_text()
-    )
+    setup = github_yaml("actions/setup/action.yml")
     python_version = next(
         step["with"]["python-version"]
         for step in setup["runs"]["steps"]
@@ -61,20 +57,11 @@ def test_refresh_passes_the_validation_python_to_dependency_upgrades(
         for step in refresh["steps"]
         if "go-task deps-upgrade" in step.get("run", "")
     )
-    executable = tmp_path / "go-task"
-    executable.write_text(
-        f"#!{sys.executable}\nimport os\n"
-        "print(os.environ.get('UV_PYTHON', ''))\n",
-        encoding="utf-8",
-    )
-    executable.chmod(0o755)
-    monkeypatch.delenv("UV_PYTHON", raising=False)
-
+    write_script(tmp_path / "go-task", '#!/bin/sh\necho "$UV_PYTHON"\n')
     result = run_command(
         ["bash", "-euo", "pipefail", "-c", step["run"]],
         cwd=tmp_path,
         env={
-            **os.environ,
             **refresh.get("env", {}),
             "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
             "GITHUB_WORKSPACE": str(tmp_path),
@@ -87,14 +74,9 @@ def test_refresh_passes_the_validation_python_to_dependency_upgrades(
 
 
 def test_publisher_keeps_the_shared_release_token_out_of_dependency_execution(
-    repo_root,
+    workflow, github_yaml
 ):
-    workflow = yaml.safe_load(
-        (repo_root / ".github/workflows/dependencies.yml").read_text()
-    )
-    release = yaml.safe_load(
-        (repo_root / ".github/workflows/release.yml").read_text()
-    )
+    release = github_yaml("workflows/release.yml")
     publisher = next(
         step
         for step in workflow["jobs"]["publish"]["steps"]
@@ -119,68 +101,84 @@ def test_publisher_keeps_the_shared_release_token_out_of_dependency_execution(
     )
 
 
-def _git(repository, *args):
-    return subprocess.check_output(
-        ["git", "-c", "core.autocrlf=false", *args],
-        cwd=repository,
-        stderr=subprocess.PIPE,
-        timeout=30,
-    )
-
-
-@pytest.fixture(name="publisher")
-def _publisher(tmp_path, repo_root, monkeypatch):
-    workflow = yaml.safe_load(
-        (repo_root / ".github/workflows/dependencies.yml").read_text()
-    )
-    script = next(
-        step["run"]
-        for step in workflow["jobs"]["publish"]["steps"]
-        if step.get("id") == "apply"
-    )
-    repository = tmp_path / "repository"
-    repository.mkdir()
-    runtime = tmp_path / "runtime"
-    artifact = runtime / "dependency-artifact/dependencies.patch"
-    artifact.parent.mkdir(parents=True)
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    monkeypatch.setenv("RUNNER_TEMP", str(runtime))
-    monkeypatch.setenv("DEPENDENCY_PATHS", workflow["env"]["DEPENDENCY_PATHS"])
-    _git(repository, "init", "--quiet")
+@pytest.fixture(name="repository")
+def _repository(tmp_path, git):
+    checkout = tmp_path / "repository"
+    checkout.mkdir()
+    git(checkout, "init", "--quiet")
     for name in (*DEPENDENCY_FILES, "README.md"):
-        path = repository / name
+        path = checkout / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(CI_FILES.get(name, "original\n"), encoding="utf-8")
-    _git(repository, "add", ".")
-    return repository, artifact, script
+        path.write_text(CI_FILES.get(name, "original\n"))
+    git(checkout, "add", ".")
+    git(checkout, "commit", "--quiet", "--message", "base")
+    return checkout
 
 
-def _export_patch(repository, artifact):
-    artifact.write_bytes(_git(repository, "diff", "--binary", "--no-renames"))
-    _git(repository, "checkout", "--", ".")
+@pytest.fixture(name="run_step")
+def _run_step(workflow, repository, tmp_path, run_command):
+    """Run the workflow scripts in the same disposable checkout."""
+
+    def run(job, step_id):
+        step = next(
+            step
+            for step in workflow["jobs"][job]["steps"]
+            if step.get("id") == step_id
+        )
+        shell = (
+            [sys.executable, "-c"]
+            if step.get("shell") == "python"
+            else ["bash", "-eo", "pipefail", "-c"]
+        )
+        return run_command(
+            [*shell, step["run"]],
+            cwd=repository,
+            env={
+                "PATH": os.environ["PATH"],
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "RUNNER_TEMP": str(tmp_path),
+                "GITHUB_OUTPUT": str(tmp_path / "output"),
+                **workflow["env"],
+            },
+            timeout=30,
+        )
+
+    return run
 
 
-def _apply_patch(repository, script):
-    return subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=repository,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
+@pytest.fixture(name="publish")
+def _publish(repository, git, tmp_path, run_step):
+    """Export the real patch, return to a clean checkout and apply it."""
+
+    def apply():
+        run_step("refresh", "patch").check_returncode()
+        assert (tmp_path / "output").read_text() == "changed=true\n"
+        patch = tmp_path / "dependencies.patch"
+        artifact = tmp_path / "dependency-artifact"
+        artifact.mkdir()
+        patch.rename(artifact / patch.name)
+        git(
+            repository,
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "--",
+            ".",
+        )
+        return run_step("publish", "apply")
+
+    return apply
 
 
-def test_non_ci_dependency_changes_are_applied_as_data(publisher):
-    repository, artifact, script = publisher
+def test_non_ci_dependency_changes_are_applied_as_data(repository, publish):
     contents = "updated $(touch unexpected-execution)\n"
     names = [name for name in DEPENDENCY_FILES if name not in CI_FILES]
     for name in names:
         (repository / name).write_text(contents, encoding="utf-8")
-    _export_patch(repository, artifact)
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode == 0, result.stderr
     for name in names:
@@ -188,16 +186,16 @@ def test_non_ci_dependency_changes_are_applied_as_data(publisher):
     assert not (repository / "unexpected-execution").exists()
 
 
-def test_existing_action_and_annotated_bootstrap_pins_can_update(publisher):
-    repository, artifact, script = publisher
+def test_existing_action_and_annotated_bootstrap_pins_can_update(
+    repository, publish
+):
     for name, original in CI_FILES.items():
         (repository / name).write_text(
             original.replace("1" * 40, "2" * 40).replace("1.2.3", "2.3.4"),
             encoding="utf-8",
         )
-    _export_patch(repository, artifact)
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode == 0, result.stderr
     for name in CI_FILES:
@@ -245,50 +243,50 @@ def test_existing_action_and_annotated_bootstrap_pins_can_update(publisher):
         ),
     ],
 )
-def test_ci_behavior_changes_are_rejected(publisher, name, old, new):
-    repository, artifact, script = publisher
+def test_ci_behavior_changes_are_rejected(repository, publish, name, old, new):
     (repository / name).write_text(
         CI_FILES[name].replace(old, new), encoding="utf-8"
     )
-    _export_patch(repository, artifact)
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode != 0
     assert "CI changes must only update" in result.stderr
 
 
-def test_mixed_patch_is_rejected_before_any_file_is_applied(publisher):
-    repository, artifact, script = publisher
+def test_mixed_patch_is_rejected_before_any_file_is_applied(
+    repository, publish, git
+):
     for name in ("uv.lock", "README.md"):
         (repository / name).write_text("unexpected\n", encoding="utf-8")
-    _export_patch(repository, artifact)
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode != 0
     assert "outside tracked dependency paths" in result.stderr
-    assert _git(repository, "diff") == b""
+    assert "README.md" in result.stderr
+    assert not git(repository, "status", "--porcelain")
     assert (repository / "uv.lock").read_text() == "original\n"
 
 
-def test_new_files_are_rejected_even_inside_dependency_directories(publisher):
-    repository, artifact, script = publisher
+def test_new_files_are_rejected_even_inside_dependency_directories(
+    repository, publish, git
+):
     path = repository / ".github/workflows/injected.yml"
     path.write_text("unexpected\n", encoding="utf-8")
-    _git(repository, "add", "--intent-to-add", str(path))
-    artifact.write_bytes(_git(repository, "diff", "--binary", "--no-renames"))
-    _git(repository, "rm", "--force", str(path))
+    git(repository, "add", "--intent-to-add", str(path))
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode != 0
+    assert "outside tracked dependency paths" in result.stderr
     assert not path.exists()
 
 
 @pytest.mark.parametrize("mode", ["deleted", "symlink", "executable"])
-def test_dependencies_must_remain_regular_nonexecutable_files(publisher, mode):
-    repository, artifact, script = publisher
+def test_dependencies_must_remain_regular_nonexecutable_files(
+    repository, publish, mode
+):
     path = repository / "uv.lock"
     if mode == "executable":
         path.chmod(0o755)
@@ -296,9 +294,60 @@ def test_dependencies_must_remain_regular_nonexecutable_files(publisher, mode):
         path.unlink()
         if mode == "symlink":
             path.symlink_to("README.md")
-    _export_patch(repository, artifact)
 
-    result = _apply_patch(repository, script)
+    result = publish()
 
     assert result.returncode != 0
     assert "must remain regular" in result.stderr
+
+
+@pytest.fixture(name="summary")
+def _summary(run_step, tmp_path, git, repository):
+    def generate():
+        git(repository, "add", ".")
+        run_step("publish", "summary").check_returncode()
+        return (tmp_path / "output").read_bytes().decode()
+
+    return generate
+
+
+@pytest.mark.parametrize(
+    ("changed", "reinstall"),
+    [
+        ("uv.lock", False),
+        ("dotfiles/.local/share/codex-cli/locked/package-lock.json", True),
+        ("dotfiles/.local/share/codex-mcp/context7/package-lock.json", True),
+    ],
+)
+def test_weekly_summary_requests_a_reinstall_only_for_codex_packages(
+    repository, summary, changed, reinstall
+):
+    (repository / changed).write_text("refreshed\n", encoding="utf-8")
+    assert ("codex:install" in summary()) is reinstall
+
+
+def test_weekly_summary_names_each_dependency_inside_one_fence(
+    repository, summary, git
+):
+    lock, tools = "uv.lock", ".github/actions/setup/action.yml"
+    packages = '[[package]]\nname = "{}"\nversion = "{}"\n\n'
+    kept = packages.format("kept", "1")
+    (repository / lock).write_text(kept + packages.format("gone", "2"))
+    git(repository, "add", lock)
+    git(repository, "commit", "--quiet", "--message", "packages")
+
+    (repository / lock).write_text(kept)
+    updated = CI_FILES[tools].replace("1.2.3", "1.3.0")
+    (repository / tools).write_text(updated)
+    # A carriage return ends a Markdown line too, so it could close the fence.
+    (repository / "Taskfile.yml").write_bytes(b"  original\r````\r@someone\n")
+    lines = summary().splitlines()
+    assert lines.index('-name = "gone"') + 1 == lines.index('-version = "2"')
+    assert (
+        "depName=astral-sh/uv"
+        in lines[lines.index('-        version: "1.2.3"') - 1]
+    )
+    assert [line for line in lines if line.startswith("````")] == [
+        "````diff",
+        "````",
+    ]

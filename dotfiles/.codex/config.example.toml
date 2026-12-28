@@ -14,6 +14,16 @@ check_for_update_on_startup = false
 [analytics]
 enabled = false
 
+[feedback]
+enabled = false
+
+[otel]
+exporter = "none"
+trace_exporter = "none"
+metrics_exporter = "none"
+log_user_prompt = false
+tool_result.max_bytes = 0
+
 [sandbox_workspace_write]
 network_access = false
 

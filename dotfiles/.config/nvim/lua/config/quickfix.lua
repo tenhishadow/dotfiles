@@ -10,25 +10,14 @@ local executable = require("utils.executable")
 local notify = require("utils.notify")
 local text = require("utils.text")
 
-local function split_lines(value)
-  local lines = {}
-  for line in (tostring(value or "") .. "\n"):gmatch("(.-)\n") do
-    if line ~= "" then
-      table.insert(lines, line)
-    end
-  end
-  return lines
-end
+-- Project scans may take minutes; stop a stuck tool instead of leaving it behind.
+local timeout_ms = 10 * 60 * 1000
 
 local function path_join(left, right)
   if left == "" then
     return right
   end
   return left:gsub("/+$", "") .. "/" .. right:gsub("^/+", "")
-end
-
-local function is_absolute(path)
-  return path:match("^/") or path:match("^%a:[/\\]")
 end
 
 local function normalize_target(target)
@@ -75,79 +64,56 @@ local function nearest_dir_with(markers, start)
   return vim.fn.getcwd()
 end
 
-local function output_lines(result)
-  if type(result) == "table" then
-    local text = table.concat({ result.stdout or "", result.stderr or "" }, "\n")
-    return split_lines(text)
+local function report(argv, title, errorformat, code, output)
+  local lines = vim.split(output, "\n", { trimempty = true })
+  if #lines > 0 then
+    -- Append a list instead of replacing one; :colder returns to earlier results.
+    vim.fn.setqflist({}, " ", { nr = "$", title = title, lines = lines, efm = errorformat or "%+G%.%#" })
+    local window = vim.api.nvim_get_current_win()
+    vim.cmd("botright copen")
+    vim.api.nvim_set_current_win(window)
   end
-  return result or {}
+
+  if code == 0 then
+    notify.send(argv[1] .. " completed" .. (#lines == 0 and " without output" or ""), notify.levels.INFO)
+  elseif code == 124 then
+    notify.send(argv[1] .. " timed out", notify.levels.WARN)
+  else
+    notify.send(argv[1] .. " exited with code " .. code, notify.levels.WARN)
+  end
 end
 
-local function run(argv, opts)
-  opts = opts or {}
-  local cwd = opts.cwd or vim.fn.getcwd()
-
+local function run(argv, errorformat)
   if not executable.is_executable(argv[1]) then
     notify.send("Missing executable: " .. argv[1], notify.levels.WARN)
     return
   end
 
-  local code = 0
-  local lines = {}
-  if vim.system then
-    local result = vim.system(argv, { cwd = cwd, text = true }):wait()
-    code = result.code or 0
-    lines = output_lines(result)
-  else
-    lines = vim.fn.systemlist("cd " .. vim.fn.shellescape(cwd) .. " && " .. executable.shell_join(argv))
-    code = vim.v.shell_error
+  local title = table.concat(argv, " ") .. " (" .. vim.fn.getcwd() .. ")"
+  if not vim.system then
+    local output = vim.fn.system(argv)
+    report(argv, title, errorformat, vim.v.shell_error, output)
+    return
   end
 
-  local items = {}
-  for _, line in ipairs(lines) do
-    local file, lnum, col, text = line:match("^([^:%s][^:]*):(%d+):(%d+):%s*(.*)$")
-    if file then
-      if not is_absolute(file) then
-        file = path_join(cwd, file)
-      end
-      table.insert(items, {
-        filename = file,
-        lnum = tonumber(lnum),
-        col = tonumber(col),
-        text = text,
-      })
-    else
-      file, lnum, text = line:match("^([^:%s][^:]*):(%d+):%s*(.*)$")
-      if file then
-        if not is_absolute(file) then
-          file = path_join(cwd, file)
-        end
-        table.insert(items, {
-          filename = file,
-          lnum = tonumber(lnum),
-          text = text,
-        })
-      else
-        table.insert(items, { text = line })
-      end
-    end
-  end
-
-  if #items == 0 then
-    table.insert(items, { text = opts.title .. ": no output" })
-  end
-
-  vim.fn.setqflist({}, "r", {
-    title = opts.title or table.concat(argv, " "),
-    items = items,
+  notify.send(argv[1] .. " started", notify.levels.INFO)
+  local on_quit
+  local process = vim.system(
+    argv,
+    { text = true, timeout = timeout_ms },
+    vim.schedule_wrap(function(result)
+      vim.api.nvim_del_autocmd(on_quit)
+      -- Like a shell, do not report a tool that a signal ended as successful.
+      local code = result.code == 0 and result.signal > 0 and 128 + result.signal or result.code
+      report(argv, title, errorformat, code, result.stdout .. result.stderr)
+    end)
+  )
+  -- The time limit ends with the editor.
+  on_quit = vim.api.nvim_create_autocmd("VimLeavePre", {
+    callback = function()
+      process:kill("sigterm")
+    end,
   })
-  vim.cmd("copen")
-
-  if code == 0 then
-    notify.send((opts.title or argv[1]) .. " completed", notify.levels.INFO)
-  else
-    notify.send((opts.title or argv[1]) .. " exited with code " .. code, notify.levels.WARN)
-  end
 end
 
 local function command(name, desc, callback)
@@ -160,12 +126,7 @@ end
 
 command("DotfilesKubeconform", "Validate Kubernetes YAML with kubeconform", function(opts)
   local target = normalize_target(opts.args)
-  local argv = { "kubeconform", "-summary", "-strict", "-ignore-missing-schemas" }
-  if vim.fn.isdirectory(target) == 1 then
-    table.insert(argv, "-recursive")
-  end
-  table.insert(argv, target)
-  run(argv, { title = "kubeconform", cwd = vim.fn.getcwd() })
+  run({ "kubeconform", "-summary", "-strict", "-ignore-missing-schemas", target }, "%+GSummary: %.%#,%f - %m")
 end)
 
 command("DotfilesHelmLint", "Run helm lint for a chart", function(opts)
@@ -173,7 +134,7 @@ command("DotfilesHelmLint", "Run helm lint for a chart", function(opts)
   if target == "" then
     target = nearest_dir_with({ "Chart.yaml", "Chart.yml" })
   end
-  run({ "helm", "lint", target }, { title = "helm lint", cwd = vim.fn.getcwd() })
+  run({ "helm", "lint", target })
 end)
 
 command("DotfilesKustomizeBuild", "Run kustomize build", function(opts)
@@ -181,7 +142,7 @@ command("DotfilesKustomizeBuild", "Run kustomize build", function(opts)
   if target == "" then
     target = nearest_dir_with({ "kustomization.yaml", "kustomization.yml", "Kustomization" })
   end
-  run({ "kustomize", "build", target }, { title = "kustomize build", cwd = vim.fn.getcwd() })
+  run({ "kustomize", "build", target })
 end)
 
 command("DotfilesTerraformValidate", "Run terraform validate", function(opts)
@@ -189,10 +150,7 @@ command("DotfilesTerraformValidate", "Run terraform validate", function(opts)
   if target == "" then
     target = nearest_dir_with({ ".terraform", "*.tf" })
   end
-  run(
-    { "terraform", "-chdir=" .. target, "validate", "-no-color" },
-    { title = "terraform validate", cwd = vim.fn.getcwd() }
-  )
+  run({ "terraform", "-chdir=" .. target, "validate", "-no-color" })
 end)
 
 command("DotfilesTofuValidate", "Run tofu validate", function(opts)
@@ -200,25 +158,28 @@ command("DotfilesTofuValidate", "Run tofu validate", function(opts)
   if target == "" then
     target = nearest_dir_with({ ".terraform", "*.tofu", "*.tf" })
   end
-  run({ "tofu", "-chdir=" .. target, "validate", "-no-color" }, { title = "tofu validate", cwd = vim.fn.getcwd() })
+  run({ "tofu", "-chdir=" .. target, "validate", "-no-color" })
 end)
 
 command("DotfilesTrivyConfig", "Scan configuration with trivy", function(opts)
   local target = normalize_target(opts.args)
-  run({ "trivy", "config", "--no-progress", target }, { title = "trivy config", cwd = vim.fn.getcwd() })
+  run({ "trivy", "config", "--quiet", target })
 end)
 
 command("DotfilesGitleaksDetect", "Scan repository secrets with gitleaks", function(opts)
-  local target = normalize_target(opts.args)
-  run({ "gitleaks", "detect", "--no-banner", "--redact", "--source", target }, {
-    title = "gitleaks detect",
-    cwd = vim.fn.getcwd(),
-  })
+  local target = text.trim(opts.args)
+  if target == "" then
+    target = nearest_dir_with({ ".git" })
+  end
+  -- A history scan outside a repository reads nothing and still succeeds.
+  vim.fn.system({ "git", "-C", target, "rev-parse" })
+  local scan = vim.v.shell_error == 0 and { "git", target } or { "dir", normalize_target(opts.args) }
+  run({ "gitleaks", scan[1], "--no-banner", "--no-color", "--redact", scan[2] })
 end)
 
 command("DotfilesSemgrep", "Scan code with semgrep", function(opts)
   local target = normalize_target(opts.args)
-  run({ "semgrep", "scan", "--quiet", target }, { title = "semgrep", cwd = vim.fn.getcwd() })
+  run({ "semgrep", "scan", "--quiet", target })
 end)
 
 return M

@@ -19,8 +19,8 @@ role or inventory contract. Focus on behavior the mechanical checks cannot prove
   ownership and destination validation through the dotfiles role.
 - Distinguish linked payloads from seeded baselines: runtime writers must not
   write through a repository symlink, and existing baseline files must survive.
-- Check cron redirection order, dependency disappearance, and removal of the
-  managed entry when disabled.
+- Check timer enablement, offline login and migration of named cron jobs.
+  An alternate home must leave the current user session untouched.
 - Verify Ansible handlers only run after real configuration changes and that
   service guards remain valid when handlers execute.
 - Review feature-disable and policy-removal behavior separately; skipping a

@@ -5,6 +5,8 @@
   # become: true only where root is required. Connection is local via inventory.
   become: false
   gather_facts: true
+  # A failed run must still restart what it changed; the next one sees no change.
+  force_handlers: true
   roles:
     - role: system
       tags:

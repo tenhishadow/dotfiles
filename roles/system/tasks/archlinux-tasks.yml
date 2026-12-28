@@ -1,4 +1,12 @@
 ---
+# Skipping package management on a fresh install must leave pacman usable.
+- name: Pacman | Check multilib database
+  ansible.builtin.stat:
+    path: "{{ system_multilib_db_path }}"
+    get_checksum: false
+    get_mime: false
+  register: system_multilib_database
+
 - name: Pacman | Write pacman.conf
   become: true
   ansible.builtin.template:
@@ -8,6 +16,9 @@
     owner: "{{ system_config_owner }}"
     group: "{{ system_config_group }}"
     mode: "{{ system_config_file_mode }}"
+  when: >-
+    system_multilib_database.stat.isreg | default(false)
+    or (ansible_check_mode and (system_multilib_refresh | default({})) is changed)
 
 - name: Pacman | Install base packages
   become: true
@@ -82,8 +93,6 @@
   become: true
   ansible.builtin.systemd_service:
     name: "{{ system_masked_service }}"
-    state: stopped
-    enabled: false
     masked: true
   loop: "{{ system_masked_services }}"
   loop_control:
@@ -91,3 +100,17 @@
     label: "{{ system_masked_service }}"
   when:
     - system_can_manage_systemd | bool
+
+# A unit that is not installed can be stopped only after it is masked.
+- name: System | Stop masked systemd services
+  become: true
+  ansible.builtin.systemd_service:
+    name: "{{ system_masked_service }}"
+    state: stopped
+  loop: "{{ system_masked_services }}"
+  loop_control:
+    loop_var: system_masked_service
+    label: "{{ system_masked_service }}"
+  when:
+    - system_can_manage_systemd | bool
+    - not (ansible_check_mode | bool)

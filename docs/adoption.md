@@ -1,24 +1,31 @@
 # Adoption Guide
 
-The lowest-risk first check is:
+Start with the read-only plan:
+
+```bash
+go-task dotfiles:plan
+```
+
+The first line counts the actions; conflicts and changes to existing paths
+follow before new links. The list comes from the role itself, including
+timer links and named cron removals. The command succeeds even when it finds a
+conflict; `go-task dotfiles:plan -- --strict` does not.
+
+The plan does not list modes. The role sets `0700` on the parent directories of
+managed files, such as `~/.config`; the full preview below shows each one.
+
+Then preview the whole playbook with diff output:
 
 ```bash
 go-task dotfiles:check
 ```
 
-That command runs the user-level dotfiles playbook in check mode with diff
-output. The Taskfile checks `uv` and `git`, then syncs locked local dependencies;
-it never installs host packages or invokes `sudo`. The playbook uses
+The Taskfile checks `uv` and `git`, then syncs locked local dependencies; it
+never installs host packages or invokes `sudo`. The playbook uses
 `become: false` and does not apply system-wide configuration.
 
 Review `inventory/host_vars/this_host/dotfiles.yml` before applying the
 user-level workflow on another account or fork.
-
-Use the read-only dotfiles report to check current destinations:
-
-```bash
-go-task dotfiles:plan
-```
 
 The user-level apply command is:
 
@@ -28,9 +35,69 @@ go-task
 
 That command applies only the user-level dotfiles workflow. It runs
 `playbook_install.yml`, links managed files from `dotfiles/` into `$HOME`, and
-does not apply system-wide configuration. It can still replace managed
-destinations with symlinks and remove listed legacy symlinks only when they
-resolve into the repository payload.
+does not apply system-wide configuration. It replaces or removes a path only
+when that path is a symlink into the repository payload.
+
+## Existing Files
+
+The role never overwrites a file, directory, or symlink that is not its own. It
+checks all destinations first, so one conflict leaves the whole home unchanged.
+A path that belongs to another user, for example after a command under `sudo`,
+and a parent directory that you cannot enter or change are conflicts too.
+Earlier revisions replaced existing files without a copy.
+
+A new account usually has its own Bash files. Move them away, or name the exact
+paths to keep:
+
+```bash
+go-task -- -e '{"dotfiles_adopt_paths": ["/home/me/.bashrc", "/home/me/.bash_profile"]}'
+```
+
+The role renames each named path to `<path>.before-dotfiles` and links the
+managed file in its place. It refuses when that name is already taken or is a
+managed path itself. To undo one, delete the link and rename the copy back.
+`go-task dotfiles:check` accepts the same argument and changes nothing.
+
+Links into another checkout are not its own either. After moving the clone,
+review the old links and then replace `-print` with `-delete`:
+
+```bash
+find "$HOME" -xdev -type l -lname '/old/clone/dotfiles/*' -print
+```
+
+## Updating and Returning
+
+`go-task update` lists the incoming changes to live files and inventory,
+fast-forwards the clone, and applies the user-level layer. The shell command
+`dotfiles-update` does the same from any directory. Local edits stay. Git stops
+before moving when an incoming file has one, the branches have diverged, or the
+upstream branch is gone.
+
+Before returning to a revision that uses cron, stop the
+[restore timer](../roles/dotfiles/README.md#neovim-restore):
+
+```bash
+go-task -- -e '{"dotfiles_nvim_restore_timer_enabled": false}'
+```
+
+Linked files change with the clone, before the playbook runs and even when it
+fails. Git prints the revisions as `Updating <old>..<new>`. Run this in the
+clone to return without losing local edits:
+
+```bash
+git reset --keep <old>
+go-task
+```
+
+Review remaining state after rollback.
+
+- A link that only the newer revision manages stays and dangles; delete it.
+- Copy-once files are never updated after the first copy.
+- Neovim plugins return with `:Lazy restore`, agent tools with
+  `go-task codex:install`.
+- System and policy layers need their own check and apply.
+
+## Privileged Layers
 
 Do not blindly run these privileged apply commands:
 
@@ -47,8 +114,13 @@ go-task system:check
 go-task browser-policies:check
 ```
 
+When `sudo` needs a password, append `-- --ask-become-pass` to any of these
+commands. `go-task all` then asks once for each of its playbook runs.
+
 `go-task system:check` runs Ansible check mode for the opt-in system playbook
-after local dependency checks and sync. It does not install host packages.
+after local dependency checks and sync. It does not install host packages, so on
+a new host it stops at the first service whose package is missing. Install the
+packages first with `go-task system -- --tags pkg`, then review the rest.
 
 Read-only reports are available before privileged review:
 
@@ -73,9 +145,10 @@ promptly; physical hosts use `systemd-timesyncd`. Disabling the backend for the
 detected host class selects no fallback daemon. Confirm that VM clock stepping
 is acceptable for the workloads on the target host.
 
+Preview just this part of the role with `go-task system:check -- --tags time`.
 Containers and CI skip both timezone changes and time-daemon management. The
 [time synchronization contract](../roles/system/README.md#time-synchronization)
-includes read-only verification for a real VM after an authorized apply.
+includes read-only verification for physical hosts and VMs.
 
 The local host values are personal workstation choices. They are not a generic
 security baseline and should not be copied to servers, shared systems, or other

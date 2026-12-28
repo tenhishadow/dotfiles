@@ -39,18 +39,13 @@
   tags:
     - always
 
-- name: System | Set virtualization guard
+- name: System | Set host capabilities
   ansible.builtin.set_fact:
     system_is_virtual_machine: >-
       {{
         (ansible_facts.virtualization_role | default('') | lower) == 'guest'
         and not (system_is_container | bool)
       }}
-  tags:
-    - always
-
-- name: System | Set systemd guard
-  ansible.builtin.set_fact:
     system_can_manage_systemd: >-
       {{
         ansible_facts.service_mgr == "systemd"
@@ -60,12 +55,13 @@
   tags:
     - always
 
-- name: System | Set user systemd guard
+- name: System | Set user service and AUR guards
   ansible.builtin.set_fact:
-    system_can_manage_user_systemd: >-
+    system_can_manage_user_systemd: "{{ system_user_services_enabled | bool and system_can_manage_systemd }}"
+    system_can_manage_aur: >-
       {{
-        system_user_services_enabled | bool
-        and ansible_facts.service_mgr == "systemd"
+        system_aur_enabled | bool
+        and not (ansible_check_mode | bool)
         and not (system_is_container | bool)
         and not (system_in_ci | bool)
       }}
@@ -78,24 +74,32 @@
   tags:
     - always
 
-- name: System | Set AUR guard
-  ansible.builtin.set_fact:
-    system_can_manage_aur: >-
-      {{
-        system_aur_enabled | bool
-        and not (ansible_check_mode | bool)
-        and not (system_is_container | bool)
-        and not (system_in_ci | bool)
-      }}
-  tags:
-    - always
-    - aur
-
 - name: System | Validate variables
   ansible.builtin.include_tasks:
     file: validate.yml
   tags:
     - always
+
+# The managed pacman.conf enables multilib, and every transaction fails while its
+# database is missing. Refreshing the other databases too would leave a host that
+# is not up to date with a partial upgrade.
+- name: System Packages | Fetch multilib database
+  become: true
+  ansible.builtin.command:
+    cmd: pacman --config /dev/stdin -Sy
+    stdin: |
+      [options]
+      Architecture = auto
+      SigLevel = Required DatabaseOptional
+      {{ 'DownloadUser = ' ~ system_pacman_download_user if system_pacman_download_user else '' }}
+      [multilib]
+      Include = /etc/pacman.d/mirrorlist
+    creates: "{{ system_multilib_db_path }}"
+  register: system_multilib_refresh
+  when:
+    - system_packages_enabled | bool
+  tags:
+    - pkg
 
 - name: System Packages | Install Node.js LTS provider
   become: true
@@ -122,10 +126,10 @@
     - pkg
 
 - name: System | Run AUR tasks
-  ansible.builtin.include_tasks:
+  ansible.builtin.import_tasks:
     file: aur.yml
   when:
-    - system_aur_enabled | bool
+    - system_can_manage_aur
   tags:
     - aur
 
@@ -176,16 +180,24 @@
 - name: System | Run drop-in tasks
   ansible.builtin.include_tasks:
     file: sys-dropins.yml
+  vars:
+    system_selected_dropins: "{{ system_dropins | rejectattr('name', 'equalto', 'timesyncd') | list }}"
 
 - name: System | Run SSHD tasks
-  ansible.builtin.include_tasks:
+  ansible.builtin.import_tasks:
     file: sys-sshd.yml
   when:
     - system_sshd_enabled | bool
+    - not (system_is_container | bool)
+    - not (system_in_ci | bool)
+  tags:
+    - sshd
 
 - name: System | Run OS tasks
   ansible.builtin.include_tasks:
     file: "{{ ansible_facts.distribution | lower }}-tasks.yml"
+  tags:
+    - always
 
 - name: Fstrim | Enable periodic TRIM
   become: true
@@ -232,4 +244,4 @@
   ansible.builtin.include_tasks:
     file: user-services.yml
   when:
-    - system_user_services_enabled | bool
+    - system_can_manage_user_systemd

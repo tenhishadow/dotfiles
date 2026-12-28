@@ -9,15 +9,13 @@ local ok, err = xpcall(function()
   end
 
   require("lazy").update({ wait = true, show = false })
-  for name, plugin in pairs(config.plugins) do
-    assert(plugin._.installed, "Plugin was not installed: " .. name)
-    for _, task in ipairs(plugin._.tasks or {}) do
-      assert(not task:has_errors(), "Plugin upgrade failed: " .. name .. " (" .. task.name .. ")")
-    end
-  end
+  require("config.restore").check_tasks("upgrade")
 
   local mason_packages = vim.fn.glob(vim.fn.stdpath("data") .. "/mason/packages/*", false, true)
   assert(#mason_packages == 0, "Plugin upgrades must not install Mason tools")
+  -- config.lazy disables the lock writer; a fresh copy of the module has it.
+  package.loaded["lazy.manage.lock"] = nil
+  require("lazy.manage.lock").update()
   print("Updated all " .. vim.tbl_count(config.plugins) .. " Neovim plugins without installing Mason tools")
 end, debug.traceback)
 

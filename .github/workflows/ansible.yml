@@ -14,7 +14,9 @@ on:
     - cron: "0 6 * * 1"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a newer commit of the same PR supersedes a run. Path selection on push
+  # covers a single range, so master, scheduled, and manual runs always finish.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -26,25 +28,23 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      nvim: ${{ steps.changes.outputs.nvim }}
-      system: ${{ steps.changes.outputs.system }}
-      user: ${{ steps.changes.outputs.user }}
+      # One decision per integration job, read by its condition and by the ci
+      # gate. The path filter has the same name. Only an explicit false skips a
+      # job, so events without path selection and broken filter wiring run it.
+      ansible_exec: ${{ github.event_name != 'schedule' && steps.changes.outputs.ansible_exec != 'false' }}
+      nvim: ${{ steps.changes.outputs.nvim != 'false' }}
+      workstation_convergence: ${{ steps.changes.outputs.workstation_convergence != 'false' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Validate the PR title before repository checks
-        if: github.event_name == 'pull_request'
-        uses: ./.github/actions/pr-title
-
       - name: Select affected integration checks
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         id: changes
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
-          base: ${{ github.event.repository.default_branch }}
           predicate-quantifier: some-with-excludes
           filters: |
             shared: &shared
@@ -60,11 +60,12 @@ jobs:
               - 'dotfiles/.config/nvim/**'
               - '.test/nvim/**'
               - '.github/scripts/**/*.lua'
+              - '.test/conftest.py'
               - '.test/test_update_nvim.py'
               - 'docs/nvim-keymaps.md'
               - '.stylua.toml'
               - '!**/AGENTS.md'
-            system:
+            workstation_convergence:
               - *shared
               - 'roles/**'
               - 'inventory/**'
@@ -72,15 +73,18 @@ jobs:
               - 'dotfiles/**'
               - '.test/system/**'
               - '.test/assert_ansible_convergence.py'
-              - '!**/*.md'
-            user:
+              - '!**/{AGENTS,README}.md'
+            ansible_exec:
               - *shared
               - 'roles/dotfiles/**'
               - 'inventory/hosts.yml'
               - 'inventory/host_vars/this_host/dotfiles.yml'
               - 'playbook_install.yml'
               - 'dotfiles/**'
-              - '!**/*.md'
+              - '.test/conftest.py'
+              - '.test/test_dotfiles_payload.py'
+              - '.test/assert_ansible_convergence.py'
+              - '!**/{AGENTS,README}.md'
             renovate:
               - 'renovate.json'
               - 'Taskfile.yml'
@@ -100,15 +104,14 @@ jobs:
         run: task ci:static
 
       - name: Set up Node.js for Renovate validation
-        # The PR title action already prepared Node.js for pull requests.
-        if: github.event_name != 'pull_request' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.changes.outputs.renovate == 'true')
+        if: steps.changes.outputs.renovate != 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false
 
       - name: Validate Renovate configuration
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.changes.outputs.renovate == 'true'
+        if: steps.changes.outputs.renovate != 'false'
         run: task renovate
 
   super_linter:
@@ -119,7 +122,7 @@ jobs:
   ansible_exec:
     name: ansible-exec (${{ matrix.os }})
     needs: [static, super_linter]
-    if: github.event_name != 'schedule' && (github.event_name == 'workflow_dispatch' || needs.static.outputs.user == 'true')
+    if: needs.static.outputs.ansible_exec == 'true'
     strategy:
       fail-fast: true
       matrix:
@@ -137,13 +140,31 @@ jobs:
       - name: Set up validation tools
         uses: ./.github/actions/setup
 
-      - name: Apply user-level dotfiles on the disposable runner
-        run: task default
+      # Hosted images ship their own .bashrc, which the role refuses to replace.
+      - name: Apply user-level dotfiles to an isolated home
+        run: |
+          mkdir "${RUNNER_TEMP}/home"
+          # Hosted runners have sudo without a password, so forbid it here.
+          task default -- -e "dotfiles_home=${RUNNER_TEMP}/home" -e ansible_become_exe=/nonexistent
+          [ "${RUNNER_TEMP}/home/.bashrc" -ef dotfiles/.bashrc ]
+
+      - name: Verify that a second pass changes nothing
+        env:
+          ANSIBLE_STDOUT_CALLBACK: ansible.posix.json
+        run: |
+          uv run ansible-playbook playbook_install.yml -e "dotfiles_home=${RUNNER_TEMP}/home" -e ansible_become_exe=/nonexistent > "${RUNNER_TEMP}/dotfiles.json" || status=$?
+          uv run python .test/assert_ansible_convergence.py "${RUNNER_TEMP}/dotfiles.json"
+          exit "${status:-0}"
+
+      # The static job runs the same tests with the Ubuntu versions.
+      - name: Test the shell payload with the macOS Bash and Git
+        if: runner.os == 'macOS'
+        run: task test:python -- .test/test_dotfiles_payload.py
 
   nvim:
     name: neovim (archlinux)
     needs: [static, super_linter]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.static.outputs.nvim == 'true'
+    if: needs.static.outputs.nvim == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
@@ -156,6 +177,8 @@ jobs:
           --needed
           --noprogressbar
           git
+          kubeconform
+          lua-language-server
           markdownlint-cli2
           neovim
           nodejs-lts-krypton
@@ -164,6 +187,8 @@ jobs:
           python
           stylua
           tree-sitter-cli
+          typescript-language-server
+          yaml-language-server
 
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -181,33 +206,27 @@ jobs:
 
       - name: Run Neovim smoke and compatibility tests
         env:
+          NVIM_LSP_REQUIRED: lua_ls ts_ls yamlls
           NVIM_TS_INSTALL: required
         run: task test:nvim:all
 
   workstation_convergence:
     name: workstation-convergence (archlinux)
     needs: [static, super_linter]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.static.outputs.system == 'true'
+    if: needs.static.outputs.workstation_convergence == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    container:
-      image: archlinux:multilib-devel
     steps:
-      - name: Install checkout dependency
-        run: >-
-          pacman --disable-sandbox -Syu
-          --noconfirm
-          --needed
-          --noprogressbar
-          git
-
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Set up validation tools
+        uses: ./.github/actions/setup
+
       - name: Verify workstation convergence
-        run: ./.test/system/exec.sh
+        run: task test:system
 
   ci:
     name: ci
@@ -216,9 +235,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require successful checks or deliberate skips
+      - name: Require every planned check to succeed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          SKIP_REASON: ${{ github.event_name == 'schedule' && 'not scheduled' || 'no affected paths' }}
         run: |
           python3 - <<'PY'
           import json
@@ -226,13 +246,21 @@ jobs:
           import sys
 
           results = json.loads(os.environ['RESULTS'])
-          for name, job in results.items():
-              print(f"{name}: {job['result']}")
-          failed = [name for name, job in results.items()
-                    if job['result'] not in {'success', 'skipped'}]
-          required = ('static', 'super_linter')
-          if any(results[name]['result'] != 'success' for name in required) or failed:
-              sys.exit('CI checks did not complete successfully.')
+          # static and super_linter publish no decision because they always run.
+          plan = dict.fromkeys(results, 'true') | results['static']['outputs']
+          accepted = {'true': ('success', 'required'),
+                      'false': ('skipped', os.environ['SKIP_REASON'])}
+          summary, failed = '| Job | Result | Plan |\n| --- | --- | --- |\n', False
+          for name, decision in sorted(plan.items()):
+              expected, reason = accepted.get(decision, ('valid', 'invalid decision'))
+              result = results.get(name, {}).get('result')
+              summary += f'| {name} | {result} | {reason} |\n'
+              failed |= result != expected
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as file:
+              file.write(summary)
+          if failed:
+              sys.exit('CI results do not match the plan.')
           PY
 
   copilot_review:

@@ -1,6 +1,5 @@
 """Keep the English guard aligned with Git's local publication candidate."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,14 +10,10 @@ from check_repo_english import first_foreign_letter
 
 
 @pytest.fixture(name="repository")
-def fixture_repository(run_command, tmp_path: Path, monkeypatch) -> Path:
+def fixture_repository(git, tmp_path: Path) -> Path:
     """Create a disposable Git publication set."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
-    root = tmp_path / "repository"
-    root.mkdir()
-    run_command(["git", "init", "--quiet", str(root)], check=True)
-    return root
+    git(tmp_path, "init", "--quiet", "repository")
+    return tmp_path / "repository"
 
 
 def _check(

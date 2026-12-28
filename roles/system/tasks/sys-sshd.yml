@@ -4,10 +4,6 @@
   ansible.builtin.slurp:
     path: "{{ system_sshd_main_path }}"
   register: system_sshd_main_slurp
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
-  tags: sshd
 
 - name: SSHD | Verify drop-in include
   ansible.builtin.assert:
@@ -24,10 +20,6 @@
       {{ system_sshd_dropin_include_path }}
       before this role can manage sshd through a drop-in.
     quiet: true
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
-  tags: sshd
 
 - name: SSHD | Ensure drop-in directory
   become: true
@@ -37,10 +29,13 @@
     owner: "{{ system_config_owner }}"
     group: "{{ system_config_group }}"
     mode: "{{ system_config_dir_mode }}"
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
-  tags: sshd
+
+# sshd -T, which validates the drop-in, needs a host key before the first start.
+- name: SSHD | Generate missing host keys
+  become: true
+  ansible.builtin.command:
+    cmd: ssh-keygen -A
+    creates: /etc/ssh/ssh_host_ed25519_key
 
 - name: SSHD | Write drop-in
   become: true
@@ -54,11 +49,7 @@
     validate: "{{ system_sshd_binary_path }} -T -f %s"
   vars:
     system_dropin_settings: "{{ system_sshd_settings }}"
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
   notify: SSHD | Restart service
-  tags: sshd
 
 - name: SSHD | Remove legacy drop-ins
   become: true
@@ -69,12 +60,8 @@
   loop_control:
     loop_var: system_sshd_legacy_dropin_path
     label: "{{ system_sshd_legacy_dropin_path }}"
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
-    - system_sshd_legacy_dropin_path != system_sshd_dropin_path
+  when: system_sshd_legacy_dropin_path != system_sshd_dropin_path
   notify: SSHD | Restart service
-  tags: sshd
 
 - name: SSHD | Remove legacy main-file settings
   become: true
@@ -90,17 +77,11 @@
   loop_control:
     loop_var: system_sshd_legacy_setting
     label: "{{ system_sshd_legacy_setting.key }}"
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
   notify: SSHD | Restart service
-  tags: sshd
 
 - name: SSHD | Validate effective config
   become: true
-  ansible.builtin.command: "{{ system_sshd_binary_path }} -T"
+  ansible.builtin.command:
+    argv: ["{{ system_sshd_binary_path }}", -T]
+  register: system_sshd_effective_config
   changed_when: false
-  when:
-    - not (system_is_container | bool)
-    - not (system_in_ci | bool)
-  tags: sshd
