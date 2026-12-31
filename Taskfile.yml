@@ -417,11 +417,12 @@ tasks:
     desc: Report policy paths and installed applications without applying changes.
     cmd: "python3 .test/workstation_report.py browser-policies-report"
   managed-paths:check:
-    desc: Check documentation and reports against managed paths.
+    desc: Check the report path lists against the role default paths.
     deps: [deps-python]
     cmd: >-
       manifest="$(mktemp)";
       trap 'rm -f "${manifest}"' EXIT;
+      ANSIBLE_DISPLAY_FAILED_STDERR=true
       uv run ansible-playbook .test/managed_paths.yml -e manifest_out="${manifest}" >/dev/null;
       python3 .test/check_managed_paths.py "${manifest}"
   test:contracts:

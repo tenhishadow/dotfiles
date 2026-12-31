@@ -46,7 +46,10 @@ def _load(path: Path) -> Any:
         # The only switch for Clearcut usage statistics and installation_id.
         (".gemini/settings.json", "privacy.usageStatisticsEnabled", False),
         (".gemini/settings.json", "telemetry.enabled", False),
+        (".gemini/settings.json", "telemetry.traces", False),
         (".gemini/settings.json", "telemetry.logPrompts", False),
+        (".gemini/settings.json", "telemetry.useCollector", False),
+        (".gemini/settings.json", "general.enableAutoUpdate", False),
         # The update notification is what queries the npm registry.
         (
             ".gemini/settings.json",
@@ -55,6 +58,7 @@ def _load(path: Path) -> Any:
         ),
         (".config/httpie/config.json", "disable_update_warnings", True),
         (".config/k9s/config.yaml", "k9s.skipLatestRevCheck", True),
+        (".config/k9s/config.yaml", "k9s.readOnly", True),
     ],
 )
 def test_managed_payload_keeps_its_opt_out(
@@ -66,11 +70,13 @@ def test_managed_payload_keeps_its_opt_out(
     assert value is expected
 
 
-@pytest.mark.parametrize("name", ["gemini_settings", "vlcrc"])
+@pytest.mark.parametrize(
+    "name", ["gemini_settings", "vlcrc", "kde_keyboard", "mimeapps"]
+)
 def test_application_rewritten_config_is_a_copy_once_baseline(
     repo_root: Path, name: str
 ):
-    """Gemini CLI renames a new file over its settings; VLC rewrites vlcrc."""
+    """Runtime writers must never follow a link back into the checkout."""
     inventory = _load(repo_root / "inventory/host_vars/this_host/dotfiles.yml")
     baselines = {item["name"] for item in inventory["dotfiles_baseline_files"]}
     linked = {item["name"] for item in inventory["dotfiles_mapping"]}

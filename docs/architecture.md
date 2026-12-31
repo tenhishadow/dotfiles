@@ -15,7 +15,7 @@ the layer model.
 
 | Layer | Entry points | Purpose |
 | ----- | ------------ | ------- |
-| User dotfiles | `go-task`, `playbook_install.yml`, `roles/dotfiles/` | Link managed files from `dotfiles/` into `$HOME`, refuse to start while a destination is not repository-owned, and remove only listed legacy symlinks that resolve into the repository payload. |
+| User dotfiles | `go-task`, `playbook_install.yml`, `roles/dotfiles/` | Link managed payloads, seed copy-once files and preserve local contents. Resolve conflicts before writes and limit cleanup to declared repository links. |
 | System workstation | `go-task system:check`, `go-task system`, `playbook_system.yml`, `roles/system/` | Check or apply the opt-in Arch Linux workstation layer. |
 | Browser, Thunderbird, and VS Code policies | `go-task browser-policies:check`, `go-task browser-policies`, `playbook_browser_policies.yml`, `roles/browser_policies/` | Check or apply opt-in system policy files under `/etc`. |
 | All opt-in apply | `go-task all` | Apply user dotfiles, system workstation, and browser policy layers in order. |
@@ -40,14 +40,16 @@ outside that operation. See [the system role](../roles/system/README.md#periodic
 | ----------- | ------------- | ----------- | ----------- | -------- |
 | Arch bare metal or laptop | Supported | Supported; physical-only tasks are explicit and timesyncd is the time backend | Supported | Local check/apply paths and role validation |
 | Arch virtual machine | Supported | Supported; hardware tasks are skipped and Chrony is the time backend | Supported | Backend contract assertions; service activation and resume recovery require a real guest |
-| Arch container | Supported for integration tests | Container-safe subset only; systemd, Docker daemon, SSHD, sysctl, AUR, and hardware branches are skipped | Supported | `go-task test:system` first apply, assertions, and zero-change second apply |
+| Arch container | Supported for integration tests | Container-safe subset only; systemd, Docker daemon, SSHD restart, sysctl, AUR, and hardware branches are skipped | Supported | `go-task test:system` first apply, assertions, and zero-change second apply |
 | Ubuntu or macOS | User layer only | Rejected before any change | Rejected before any change | Default-playbook CI matrix |
 
 The container test proves convergence only for branches that can safely run in
 an unprivileged container. A real VM or host is required to exercise systemd,
-Docker daemon restart, SSHD, sysctl loading, AUR package execution, and hardware
-behavior. Those gaps are explicit; tests must not falsify facts merely to make
-the branches appear covered.
+Docker daemon restart, SSHD restart, sysctl loading, AUR package execution, and
+hardware behavior. Those gaps are explicit; tests must not falsify facts merely
+to make the branches appear covered. A focused test may override the container
+and CI guards only to render and validate files, with
+`system_can_manage_systemd: false` so that no handler can reach a service.
 
 When time management and the host-class backend are enabled on a manageable
 systemd host, the system role selects exactly one time daemon: Chrony on virtual

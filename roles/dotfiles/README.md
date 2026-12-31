@@ -37,7 +37,9 @@ dotfiles_mapping:
 ```
 
 `payload` is always relative to `dotfiles_location`; the role computes `src`
-at apply time. Parent directories for mapping destinations are derived from
+at apply time. An optional boolean `enabled` on a link defaults to true.
+False skips that mapping and leaves any existing destination untouched.
+Parent directories for mapping destinations are derived from
 `dest` and created automatically. `dotfiles_baseline_files` uses the same item
 shape plus an optional `mode`; it copies missing files without overwriting local
 changes. A legacy symlink is migrated only when it points to that baseline's
@@ -77,8 +79,10 @@ facts are also role-prefixed to keep validation output clear.
 This role now includes safe user-level configs for tools already represented in
 the workstation package manifest, including Gemini CLI, K9s, Git Delta,
 Terraform CLI, bat, ripgrep, btop, direnv, npm, Yarn, pip, HTTPie, and VLC.
-Gemini CLI settings and the VLC first-run answers are copy-once baselines
-because those applications rewrite their files.
+Gemini CLI settings, VLC first-run answers, KDE keyboard settings and MIME
+associations are copy-once baselines because applications rewrite them.
+See [desktop migration](../../docs/adoption.md#desktop-and-signing-settings)
+for existing links and rollback.
 
 Codex ships a secret-free base-configuration example, task-focused profiles,
 a deterministic command-safety hook, and an opt-in Ponytail skill. The example
@@ -118,6 +122,13 @@ K9s is configured with `readOnly: true`, so the managed default is intentionally
 read-only. Git Delta is the Git pager whenever `delta` is installed. npm uses
 `audit=false` as a privacy-first default; run `npm audit` explicitly in project
 workflows when needed.
+
+Two payloads assume a Linux workstation. `environment.d` points `SSH_AUTH_SOCK`
+at the socket of the `ssh-agent` user service, which the system layer enables;
+without that layer, enable such a service yourself. `gpg-agent.conf` names
+`/usr/bin/pinentry-curses`. The inventory disables this link on macOS.
+Keep the local agent configuration there and verify that the chosen pinentry
+can prompt during an interactive signature.
 
 Review `inventory/host_vars/this_host/dotfiles.yml` before applying on another
 account.
@@ -169,7 +180,7 @@ The role keeps the default install path deterministic:
 go-task dotfiles:check
 go-task lint
 go-task verify
-git diff --check
+go-task diff-check
 ```
 
 These checks preserve the developer's managed home state. The container phase

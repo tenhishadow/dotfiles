@@ -316,6 +316,8 @@ prepare_dotfiles_baseline_contract() {
   htop_target="$(realpath --relative-to=/root/.config/htop "${PWD}/dotfiles/.config/htop/htoprc")"
   ln -s "${htop_target}" /root/.config/htop/htoprc
   ln -s "${PWD}/dotfiles/.mplayer/config" /root/.mplayer/config
+  ln -s "${PWD}/dotfiles/.config/kxkbrc" /root/.config/kxkbrc
+  printf '%s\n' '# local defaults' >/root/.config/mimeapps.list
 }
 
 check_dotfiles_baseline_check_mode() {
@@ -347,11 +349,12 @@ predicted = {
     for item in host.get("results", [])
     if item.get("changed")
 }
-expected = {"/root/.config/htop/htoprc", "/root/.mplayer/config"}
+expected = {"/root/.config/htop/htoprc", "/root/.mplayer/config", "/root/.config/kxkbrc"}
 if missing := expected - predicted:
     sys.exit(f"Check mode did not predict seeding {sorted(missing)}")
 PY
-  if [[ ! -L /root/.config/htop/htoprc \
+  if [[ ! -L /root/.config/kxkbrc \
+      || ! -L /root/.config/htop/htoprc \
       || "$(readlink -- /root/.config/htop/htoprc)" != "${expected_htop_target}" \
       || ! -L /root/.mplayer/config \
       || "$(readlink -- /root/.mplayer/config)" != "${PWD}/dotfiles/.mplayer/config" ]]; then
@@ -361,11 +364,15 @@ PY
 }
 
 mutate_dotfiles_baseline() {
+  cmp dotfiles/.config/kxkbrc /root/.config/kxkbrc
+  printf '%s\n' '# local layout' >>/root/.config/kxkbrc
   printf '%s\n' '# container-local-baseline-marker' >>/root/.config/htop/htoprc
 }
 
 verify_dotfiles_baseline_preserved() {
-  if ! grep -Fqx '# container-local-baseline-marker' /root/.config/htop/htoprc; then
+  if ! grep -Fqx '# container-local-baseline-marker' /root/.config/htop/htoprc \
+    || ! grep -Fqx '# local layout' /root/.config/kxkbrc \
+    || ! grep -Fqx '# local defaults' /root/.config/mimeapps.list; then
     printf '%s\n' 'Dotfiles convergence overwrote a local baseline change.' >&2
     exit 1
   fi

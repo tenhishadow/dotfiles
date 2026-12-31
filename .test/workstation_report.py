@@ -59,14 +59,13 @@ PLAN_ACTIONS = {
     "remove": "stale repository link or cron entry",
     "update": "repository link pointed at its current payload",
     "create": "missing, will be added",
-    "skip": "cannot be applied yet",
     "keep": "already in place",
 }
 
 # Managed paths owned by the Ansible roles. They are duplicated here on purpose
 # to keep this report dependency-light (stdlib only). check_managed_paths.py
-# renders the same paths from the role variables and asserts they match, so a
-# path change in Ansible that is not mirrored here fails go-task verify.
+# compares them with the role defaults that managed_paths.yml names, so a
+# changed default that is not mirrored here fails go-task verify.
 SYSTEM_MANAGED_PATHS = [
     "/etc/pacman.conf",
     "/etc/xdg/reflector/reflector.conf",
@@ -244,6 +243,7 @@ def print_dotfiles_plan(path: Path) -> int:
 
 def print_system_report() -> None:
     section("Managed System Paths")
+    print("role default paths; inventory overrides are not shown")
     for path in SYSTEM_MANAGED_PATHS:
         print(f"{path}: {status(Path(path))}")
 
@@ -297,7 +297,7 @@ def print_browser_policies_report() -> None:
         print(tool_version_line(command, args))
 
     section("Expected Managed Policy Files")
-    print("read-only report; expected role-owned paths only")
+    print("role default paths; inventory overrides are not shown")
     for path in policy_paths:
         print(f"{path}: {status(Path(path))}")
 

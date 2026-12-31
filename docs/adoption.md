@@ -58,12 +58,60 @@ managed file in its place. It refuses when that name is already taken or is a
 managed path itself. To undo one, delete the link and rename the copy back.
 `go-task dotfiles:check` accepts the same argument and changes nothing.
 
+Put host-local shell settings in `~/.bashrc.d/.env`; the managed `~/.bashrc`
+sources it last. It skips the file without a message unless it is executable,
+so run `chmod 700 ~/.bashrc.d/.env` once.
+
 Links into another checkout are not its own either. After moving the clone,
 review the old links and then replace `-print` with `-delete`:
 
 ```bash
 find "$HOME" -xdev -type l -lname '/old/clone/dotfiles/*' -print
 ```
+
+## Upgrading from 2.x
+
+Review incoming changes on the tracking branch before moving the checkout.
+Existing links expose new payloads as soon as the branch moves. Avoid
+`go-task update` and `dotfiles-update` during this migration because both
+apply immediately after the fast-forward.
+
+```bash
+git fetch
+git diff --stat HEAD...'@{upstream}' -- dotfiles inventory
+git merge --no-autostash --ff-only '@{upstream}'
+go-task dotfiles:plan
+```
+
+Resolve conflicts and review the plan before running `go-task`.
+
+- A foreign file at a managed link destination stops the whole run before
+  writes unless explicitly adopted. [Existing Files](#existing-files)
+  describes backup names and collisions. A copy-once destination keeps
+  existing local file contents and enforces the declared owner and mode.
+- The daily Neovim restore moved from cron to a user timer. Rename
+  `dotfiles_nvim_restore_cron_enabled` to `dotfiles_nvim_restore_timer_enabled`
+  in your inventory. The next apply retires the old cron entry.
+- `~/.gemini/settings.json` becomes a local copy instead of a link, and later
+  payload changes no longer reach it. `~/.pam_environment` is removed when it
+  still links into this repository.
+- Browser, Thunderbird, and VS Code policies gained privacy defaults, and the
+  physical-host timesyncd drop-in loses its `FallbackNTP` line. Both layers stay
+  opt-in; preview them with `go-task browser-policies:check` and
+  `go-task system:check`. The
+  [migration notes](migration-from-ans-workstation.md) describe the time change.
+
+## Desktop and signing settings
+
+`~/.config/kxkbrc` and `~/.config/mimeapps.list` are now copy-once files.
+On the next apply, links to their canonical payloads become private local
+files. Local changes survive later applies. To return to an older revision
+that links them, back up those copies outside the managed paths and review
+the old plan first.
+
+On macOS, the role leaves `~/.gnupg/gpg-agent.conf` alone. If a previous
+apply linked it, inspect the link and replace it with a local configuration
+before testing interactive signing.
 
 ## Updating and Returning
 

@@ -24,6 +24,11 @@
               payload: .bashrc
               dest: "{{ ansible_facts.user_dir }}/.contract-parent/child"
           error: Overlapping dotfiles destination
+        - name: non-boolean link switch
+          links:
+            - <<: *parent
+              enabled: "false"
+          error: dotfiles role variables are invalid
         - name: nested baseline
           links: [*parent]
           seeds: [*child]
