@@ -2,6 +2,8 @@ if vim.fn.has("nvim-0.12") == 0 then
   return {}
 end
 
+local languages = require("config.languages")
+
 return {
   {
     "nvim-treesitter/nvim-treesitter",
@@ -10,14 +12,7 @@ return {
     config = function()
       require("nvim-treesitter").setup()
 
-      vim.treesitter.language.register("yaml", {
-        "yaml.kubernetes",
-        "yaml.kustomize",
-        "yaml.docker-compose",
-        "yaml.gitlab",
-        "yaml.github-actions",
-        "yaml.helm-values",
-      })
+      vim.treesitter.language.register("yaml", languages.yaml_filetypes)
       vim.treesitter.language.register("terraform", {
         "terraform-vars",
         "opentofu",

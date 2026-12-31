@@ -79,6 +79,26 @@ BOOTSTRAP = """\
   tasks:
     - ansible.builtin.import_role: {name: system, tasks_from: aur}
 """
+# Check mode, because the notified handler would load the real kernel settings.
+SYSCTL = """\
+- hosts: all
+  connection: local
+  gather_facts: false
+  check_mode: true
+  diff: true
+  vars:
+    ansible_become: false
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    system_config_owner: "{{ owner }}"
+    system_config_group: "{{ group }}"
+    system_in_ci: false
+    system_is_container: false
+    system_sysctl_default_settings: {b.default: 1, c.both: 1}
+    system_sysctl_file_path: "{{ root }}/sysctl.conf"
+    system_sysctl_settings: {c.both: 2, a.host: 2}
+  tasks:
+    - ansible.builtin.import_role: {name: system, tasks_from: sys-sysctl}
+"""
 
 
 @pytest.fixture(name="play")
@@ -158,3 +178,15 @@ def test_aur_bootstrap_needs_proof_of_absence(tmp_path, play, write_script):
         "broken": "system : AUR | Query helper package",
     }, result.stdout
     assert not (tmp_path / "build").exists()
+
+
+def test_host_sysctl_settings_override_the_role_defaults(play):
+    result = play(
+        SYSCTL, {"host": {}}, ANSIBLE_STDOUT_CALLBACK="ansible.posix.json"
+    )
+    assert result.returncode == 0, result.stdout
+    (task,) = json.loads(result.stdout)["plays"][0]["tasks"][:1]
+    (diff,) = task["hosts"]["host"]["diff"][:1]
+    assert [
+        line for line in diff["after"].splitlines() if line[:1] not in ("", "#")
+    ] == ["a.host = 2", "b.default = 1", "c.both = 2"]

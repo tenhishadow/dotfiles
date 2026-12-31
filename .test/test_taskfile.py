@@ -39,9 +39,12 @@ if name == "git" and "ls-files" in sys.argv:
 def _task_repo(tmp_path, repo_root, monkeypatch, write_script):
     assert TASK_BINARY, "Install Task to run task boundary tests."
     root = tmp_path / "checkout with spaces"
-    root.mkdir()
-    (root / ".test").mkdir()
-    for path in ("Taskfile.yml", ".test/workstation_report.py"):
+    for path in (
+        "Taskfile.yml",
+        ".test/workstation_report.py",
+        ".github/scripts/report_actions.py",
+    ):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo_root / path, root / path)
     binary_directory = root / "bin"
     for name in (
@@ -338,6 +341,9 @@ def test_unsupported_node_is_reported_before_long_checks(
     (task_repo / "bin/stylua").write_text("#!/bin/sh\nexit 1\n")
     report = run_task("doctor").stdout
     assert re.search(f"\nRepository Validation: stylua, {message}", report)
+    # Doctor names these checks itself, so a rename has to reach it.
+    for check in ("deps-os", "deps-os-system", "deps-codex"):
+        assert f"{check}: passed" in report.splitlines()
 
 
 def test_codex_install_targets_the_linked_lockfiles(
@@ -367,23 +373,53 @@ def test_codex_install_targets_the_linked_lockfiles(
 
 @pytest.mark.skipif(not shutil.which("npm"), reason="npm compares versions")
 @pytest.mark.parametrize(
-    ("installed", "current"), [(None, True), ("1.2.3", True), ("1.2.0", False)]
+    ("package", "installed", "current"),
+    [
+        ("codex-mcp/context7", None, True),
+        ("codex-mcp/context7", ("1.2.3", "2.0.1"), True),
+        ("codex-mcp/context7", ("1.2.0", "2.0.1"), False),
+        ("codex-mcp/context7", ("1.2.3", None), False),
+        ("codex-mcp/context7", ("1.2.3", "2.0.0"), False),
+        ("codex-mcp/playwright", ("1.2.0", "2.0.1"), False),
+        ("codex-cli/locked", ("1.2.0", "2.0.1"), False),
+    ],
 )
-def test_codex_packages_older_than_the_manifest_are_reported(
-    task_repo, run_task, installed, current
+def test_codex_packages_must_be_complete_and_match_the_lock(
+    task_repo, run_task, package, installed, current
 ):
     for tool in ("node", "npm"):  # The contract depends on real npm.
         (task_repo / "bin" / tool).unlink(missing_ok=True)
-    package = task_repo / "home with spaces/.local/share/codex-mcp/context7"
-    package.mkdir(parents=True)
-    manifest = {"dependencies": {"example": "1.2.3"}}
-    (package / "package.json").write_text(json.dumps(manifest))
-    if installed:
-        dependency = package / "node_modules/example"
-        dependency.mkdir(parents=True)
-        (dependency / "package.json").write_text(
-            json.dumps({"name": "example", "version": installed})
+
+    def write(path, versions, root):
+        packages = root | {
+            "node_modules/direct": {
+                "version": versions[0],
+                "dependencies": {"indirect": "^2.0.0"},
+                "optionalDependencies": {"platform-only": "1.0.0"},
+            },
+            "node_modules/indirect": {"version": versions[1] or "2.0.1"},
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"lockfileVersion": 3, "packages": packages})
         )
+        return packages
+
+    directory = task_repo / "home with spaces/.local/share" / package
+    manifest = {"dependencies": {"direct": "1.2.3"}}
+    write(directory / "package-lock.json", ("1.2.3", "2.0.1"), {"": manifest})
+    (directory / "package.json").write_text(json.dumps(manifest))
+    if installed:
+        for path, content in write(
+            directory / "node_modules/.package-lock.json", installed, {}
+        ).items():
+            # Removing a package leaves npm's hidden lock intact.
+            if path == "node_modules/indirect" and not installed[1]:
+                continue
+            (directory / path).mkdir()
+            (directory / path / "package.json").write_text(
+                json.dumps({"name": Path(path).name} | content)
+            )
     completed = run_task("deps-codex")
     assert (completed.returncode == 0) is current, completed.stderr
     assert ("run go-task codex:install" in completed.stderr) is not current
@@ -690,7 +726,6 @@ def test_dependency_upgrade_checks_access_before_ordered_updates(
 ):
     _nvim_config(task_repo)
     script = task_repo / ".github/scripts/update_dependencies.py"
-    script.parent.mkdir(parents=True)
     script.write_text(
         RECORDER + ("\nraise SystemExit(9)\n" if not authenticated else ""),
         encoding="utf-8",
@@ -775,3 +810,95 @@ def test_pinact_rejects_missing_credentials_before_running(
     assert "GitHub authentication is required" in completed.stderr
     assert "command not found" not in completed.stderr
     assert not (task_repo / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize("callback_error", [False, True])
+def test_neovim_smoke_rejects_uncaught_callbacks(
+    task_repo, run_task, callback_error
+):
+    _nvim_config(task_repo)
+    (task_repo / "bin/grep").unlink()
+    error = "vim.schedule callback: fixture error"
+    (task_repo / "bin/nvim").write_text(
+        RECORDER
+        + f"""
+if any("smoke.lua" in arg for arg in sys.argv):
+    if {callback_error}:
+        print({error!r}, file=sys.stderr)
+    print("Smoke OK")
+""",
+        encoding="utf-8",
+    )
+    result = run_task("test:nvim")
+    output = result.stdout + result.stderr
+    assert "Smoke OK" in output
+    assert (error in output) == callback_error
+    assert (result.returncode != 0) == callback_error
+    assert not list((task_repo / "scratch").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("actions", "pins", "failure"),
+    [
+        (True, ["go-task/task", "astral-sh/uv"], ""),
+        (False, [], "no GitHub Actions"),
+        (True, [], "Missing bootstrap pins"),
+        (True, ["go-task/task"], "astral-sh/uv"),
+        (True, ["astral-sh/uv"], "go-task/task"),
+    ],
+)
+def test_actions_report_requires_both_managers(
+    task_repo, run_task, actions, pins, failure
+):
+    report = {
+        "msg": "packageFiles with updates",
+        "config": {
+            "github-actions": [{"deps": [{"depName": "actions/checkout"}]}]
+            if actions
+            else [],
+            "regex": [
+                {
+                    "packageFile": ".github/actions/setup/action.yml",
+                    "deps": [{"depName": pin} for pin in pins],
+                }
+            ],
+        },
+    }
+    (task_repo / "renovate.json").write_text("{}")
+    (task_repo / "bin/npx").write_text(
+        RECORDER + '\nPath(os.environ["RENOVATE_LOG_FILE"]).write_text('
+        f"{json.dumps(report)!r})\n"
+    )
+    result = run_task("deps-report:github-actions")
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    if failure:
+        assert failure in result.stderr
+    assert not list((task_repo / "scratch").iterdir())
+
+
+def test_actions_report_uses_pending_files_and_propagates_cli_errors(
+    task_repo, task_git, run_task
+):
+    (task_repo / "renovate.json").write_text("{}")
+    directory = task_repo / ".github/workflows"
+    directory.mkdir()
+    (directory / "ci.yml").write_text("original")
+    task_git("add", ".github/workflows/ci.yml")
+    (directory / "ci.yml").write_text("edited")
+    (directory / "pending.yaml").write_text("pending")
+    (directory / ".gitignore").write_text("ignored.yml\n")
+    (directory / "ignored.yml").write_text("ignored")
+    (task_repo / "bin/npx").write_text(
+        RECORDER
+        + """
+files = Path(".github/workflows")
+assert (files / "ci.yml").read_text() == "edited"
+assert (files / "pending.yaml").read_text() == "pending"
+assert not (files / "ignored.yml").exists()
+sys.exit("fixture CLI failure")
+"""
+    )
+    result = run_task("deps-report:github-actions")
+    assert result.returncode != 0
+    assert "fixture CLI failure" in result.stderr
+    assert "Traceback" not in result.stderr

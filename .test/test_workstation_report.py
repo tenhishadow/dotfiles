@@ -1,5 +1,6 @@
 """Contract tests for read-only workstation reporting."""
 
+import json
 import sys
 
 import pytest
@@ -60,3 +61,67 @@ def test_doctor_requires_only_the_install_tools_unless_strict(
     verdict = "ready" if "git" in installed else "git"
     assert f"User Install: {verdict}" in completed.stdout.splitlines()
     assert "\nAgent Tools: codex, codex-context7-mcp," in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("command", "paths", "closing"),
+    [
+        (
+            "system-report",
+            report.SYSTEM_MANAGED_PATHS,
+            "docker group membership: ",
+        ),
+        (
+            "browser-policies-report",
+            report.BROWSER_POLICY_PATHS,
+            "chromium: path=missing; version=unavailable",
+        ),
+    ],
+)
+def test_managed_path_reports_work_on_any_host(
+    repo_root, run_command, command, paths, closing
+):
+    """The state of each path depends on the host, so accept every state."""
+    completed = run_command(
+        (sys.executable, repo_root / ".test/workstation_report.py", command),
+        env={"HOME": "/nonexistent", "PATH": "/nonexistent"},
+    )
+    assert completed.returncode == 0, completed.stderr
+    states = dict(
+        line.split(": ", 1)
+        for line in completed.stdout.splitlines()
+        if line.startswith("/etc/")
+    )
+    assert states.keys() >= set(paths)
+    allowed = {"exists", "broken symlink", "missing"}
+    assert {states[path] for path in paths} <= allowed
+    assert f"\n{closing}" in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("change", "finding"),
+    [
+        (lambda paths: paths, None),
+        (lambda paths: [*paths, "/etc/new"], "only in Ansible: /etc/new"),
+        (lambda paths: paths[1:], "only in report:  /etc/pacman.conf"),
+        (lambda paths: paths[::-1], "same paths, different order"),
+    ],
+    ids=["same", "added", "removed", "reordered"],
+)
+def test_report_paths_must_match_the_role_paths(
+    tmp_path, repo_root, run_command, change, finding
+):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "system": change(report.SYSTEM_MANAGED_PATHS),
+                "browser_policies": report.BROWSER_POLICY_PATHS,
+            }
+        )
+    )
+    completed = run_command(
+        (sys.executable, repo_root / ".test/check_managed_paths.py", manifest)
+    )
+    assert completed.returncode == bool(finding)
+    assert (finding or "managed paths consistent") in completed.stdout

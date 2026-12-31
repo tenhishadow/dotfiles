@@ -70,6 +70,10 @@ local function is_clean(plugin)
 end
 
 function M.run()
+  if vim.g.dotfiles_plugins_disabled then
+    print("The plugin layer is disabled; there is nothing to restore")
+    vim.cmd("qa")
+  end
   local ok, err = xpcall(function()
     assert(M.pins, "Pinned restore requires NVIM_DOTFILES_RESTORE=1 and successful startup")
     validate_plugins()

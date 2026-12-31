@@ -7,9 +7,9 @@
   preloadindex       = true
 [alias]
   cadd               = commit --no-edit --no-verify --amend
+  fprune             = fetch --prune
   fps                = push --no-verify -f
   glog               = log --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset'
-  prune              = fetch --prune
   pushn              = push --no-verify
   undo               = reset --soft HEAD^
   cls                = !git clean -fd && git reset --hard
@@ -24,7 +24,6 @@
   gpgsign            = false
 [diff]
   tool               = nvimdiff
-  parallel           = 8
 [interactive]
   diffFilter         = "if command -v delta >/dev/null; then delta --color-only; else cat; fi"
 [delta]
@@ -69,8 +68,6 @@
   smudge             = git-lfs smudge -- %f
   process            = git-lfs filter-process
   required           = true
-[gc]
-  threads            = 8
 [pack]
   threads            = 8
 [url "git@github.com:"]

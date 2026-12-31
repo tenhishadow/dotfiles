@@ -29,6 +29,7 @@ vars:
     NVIM_TS_INSTALL={{default "auto" .NVIM_TS_INSTALL | shellQuote}}
     NVIM_TS_TIMEOUT_MS=120000
   SUPERLINTER_IMAGE_TAG: "slim-v9.0.0"
+  CODEX_MCP_PACKAGES: "codex-mcp/context7 codex-mcp/playwright"
 
 tasks:
   deps-os:
@@ -114,12 +115,18 @@ tasks:
       }
   deps-codex:
     desc: Check that installed Codex and MCP packages match the linked manifests.
+    # npm ls ignores the lock file, so an older indirect package needs the
+    # comparison with node_modules/.package-lock.json, which npm ci writes.
     preconditions:
       - sh: >-
-          for package in codex-cli/locked codex-mcp/context7 codex-mcp/playwright; do
+          for package in codex-cli/locked {{.CODEX_MCP_PACKAGES}}; do
           directory="$HOME/.local/share/${package}";
           if [ -d "${directory}/node_modules" ]; then
-          npm ls --logs-max=0 --no-update-notifier --prefix "${directory}" || exit 1;
+          npm ls --all --logs-max=0 --no-update-notifier --prefix "${directory}" &&
+          python3 -c 'import json, sys; lock, installed = (json.load(open(sys.argv[1] + name))["packages"]
+          for name in ("/package-lock.json", "/node_modules/.package-lock.json"));
+          sys.exit(any(lock.get(path, {}).get("version") != package["version"]
+          for path, package in installed.items()))' "${directory}" || exit 1;
           fi;
           done >/dev/null 2>&1
         msg: Installed Codex or MCP packages differ from the linked manifests; run go-task codex:install.
@@ -212,7 +219,7 @@ tasks:
       "${workspace}/cache";
       cp -a dotfiles/.config/nvim "${workspace}/config/nvim";
       printf '%s\n'
-      'return { { "editorconfig/editorconfig-vim", enabled = true, lazy = true } }'
+      'return { { "editorconfig/editorconfig-vim", enabled = true, lazy = true, optional = true } }'
       > "${workspace}/config/nvim/lua/plugins/zz-dependency-update.lua";
       env
       HOME="${workspace}/home"
@@ -261,12 +268,13 @@ tasks:
     desc: Report GitHub Actions updates with a local Renovate dry run.
     deps: [deps-renovate]
     cmd: >-
+      python3 .github/scripts/report_actions.py
       npx --yes --package renovate@{{.RENOVATE_VERSION}} renovate
       --platform=local
       --enabled=true
       --dry-run=full
       --require-config=required
-      --enabled-managers=github-actions
+      --enabled-managers=github-actions,custom.regex
       --include-paths='[".github/workflows/**", ".github/actions/**"]'
   update:
     desc: Show incoming live changes, fast-forward the current branch, and apply user-level dotfiles.
@@ -331,9 +339,12 @@ tasks:
     cmds:
       - mkdir -p docs
       - >-
+        tmp="$(mktemp)";
+        trap 'rm -f "${tmp}"' EXIT;
         timeout 120s nvim --headless --clean -u NONE
         '+lua dofile(".test/nvim/keymap_docs.lua")'
-        +qa > docs/nvim-keymaps.md
+        +cquit > "${tmp}";
+        cp "${tmp}" docs/nvim-keymaps.md
   docs:nvim-keymaps:check:
     desc: Check the generated Neovim keymap manual.
     cmds:
@@ -342,7 +353,7 @@ tasks:
         trap 'rm -f "${tmp}"' EXIT;
         timeout 120s nvim --headless --clean -u NONE
         '+lua dofile(".test/nvim/keymap_docs.lua")'
-        +qa > "${tmp}";
+        +cquit > "${tmp}";
         diff -u docs/nvim-keymaps.md "${tmp}"
   docs:agents:
     desc: Regenerate the nested AGENTS ownership map.
@@ -394,12 +405,10 @@ tasks:
   codex:mcp:install:
     desc: Install the exact lockfile-resolved MCP packages without lifecycle scripts.
     cmds:
-      - >-
-        npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "$HOME/.local/share/codex-mcp/context7"
-      - >-
-        npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "$HOME/.local/share/codex-mcp/playwright"
+      - for: { var: CODEX_MCP_PACKAGES }
+        cmd: >-
+          npm ci --ignore-scripts --no-audit --no-fund
+          --prefix "$HOME/.local/share/{{.ITEM}}"
   dotfiles:plan:
     desc: Report user-level paths and legacy cron entries to change, conflicts first; -- --strict fails on a conflict.
     deps: [deps-python]
@@ -417,11 +426,12 @@ tasks:
     desc: Report policy paths and installed applications without applying changes.
     cmd: "python3 .test/workstation_report.py browser-policies-report"
   managed-paths:check:
-    desc: Check documentation and reports against managed paths.
+    desc: Check the report path lists against the role default paths.
     deps: [deps-python]
     cmd: >-
       manifest="$(mktemp)";
       trap 'rm -f "${manifest}"' EXIT;
+      ANSIBLE_DISPLAY_FAILED_STDERR=true
       uv run ansible-playbook .test/managed_paths.yml -e manifest_out="${manifest}" >/dev/null;
       python3 .test/check_managed_paths.py "${manifest}"
   test:contracts:
@@ -567,32 +577,30 @@ tasks:
       - >-
         {{.NVIM_TEST_ENV}}
         timeout 120s nvim --headless --clean -u NONE
-        '+lua dofile(".test/nvim/restore.lua")'
+        '+lua dofile(".test/nvim/restore.lua")' +cquit
       - >-
         {{.NVIM_SMOKE_ENV}}
         timeout 120s nvim --headless
         .test/nvim/vimwiki/index.wiki
-        "+lua dofile('.test/nvim/vimwiki_first_buffer.lua')"
+        "+lua dofile('.test/nvim/vimwiki_first_buffer.lua')" +cquit
       - task: test:nvim:mason-tools
       - >-
         {{.NVIM_SMOKE_ENV}}
         timeout 180s nvim --headless "+lua dofile('.test/nvim/treesitter_install.lua')" +qa
       - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+checkhealth" +qa
-      - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+checkhealth vim.lsp" +qa
-      - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+lua dofile('.test/nvim/smoke.lua')"
+        workspace="$(mktemp -d)";
+        trap 'rm -rf -- "${workspace}"' EXIT;
+        {{.NVIM_SMOKE_ENV}} NVIM_GIT_FIXTURE="${workspace}/git"
+        timeout 120s nvim --headless "+lua dofile('.test/nvim/smoke.lua')" +cquit
+        2>&1 | tee "${workspace}/smoke.log";
+        if grep -F 'vim.schedule callback:' "${workspace}/smoke.log" >/dev/null; then exit 1; fi
   test:nvim:mason-tools:
     desc: Validate the configured Mason tool registry.
     cmds:
       - >-
         {{.NVIM_TEST_ENV}}
         timeout 120s nvim --headless --clean -u NONE
-        '+lua dofile(".test/nvim/mason_tools.lua")'
+        '+lua dofile(".test/nvim/mason_tools.lua")' +cquit
   test:nvim:compat:
     desc: Run Neovim compatibility checks without plugins.
     cmds:
@@ -600,7 +608,12 @@ tasks:
       - >-
         {{.NVIM_TEST_ENV}}
         NVIM_DOTFILES_DISABLE_PLUGINS=1
-        timeout 60s nvim --headless "+lua dofile('.test/nvim/compat.lua')"
+        NVIM_DOTFILES_RESTORE=1
+        timeout 60s nvim --headless "+lua require('config.restore').run()" +cquit
+      - >-
+        {{.NVIM_TEST_ENV}}
+        NVIM_DOTFILES_DISABLE_PLUGINS=1
+        timeout 60s nvim --headless "+lua dofile('.test/nvim/compat.lua')" +cquit
   test:nvim:all:
     desc: Run Neovim smoke and compatibility checks in order.
     cmds:

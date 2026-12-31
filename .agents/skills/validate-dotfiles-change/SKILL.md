@@ -17,7 +17,7 @@ does not settle which layer to use.
    Pick the smallest matrix check for each changed contract; use
    `go-task verify` only for broad cross-layer changes.
 2. Run cheap format and spelling hooks first, then the selected checks and
-   `git diff --check`. Send long output to a temporary log; read its exit
+   `go-task diff-check`. Send long output to a temporary log; read its exit
    status and tail, and search the log only after a failure.
 3. Work in the current session. Start subagents only when the user asks for
    them, and set `model: sonnet` for running checks and reading logs.

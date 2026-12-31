@@ -59,11 +59,14 @@ def test_default_host_follows_owner_policy(run_command, repo_root, tmp_path):
     )
     expected = {
         "forwardagent": "yes",
+        "forwardx11": "no",
         "compression": "yes",
         "checkhostip": "no",
         "hashknownhosts": "no",
         "kbdinteractiveauthentication": "no",
         "passwordauthentication": "no",
+        "serveralivecountmax": "3",
+        "serveraliveinterval": "30",
         "stricthostkeychecking": "false",
         # Keeping no host keys and rewriting host key files are contradictory,
         # so host-key learning stays off. See the comment in the config.
@@ -71,6 +74,8 @@ def test_default_host_follows_owner_policy(run_command, repo_root, tmp_path):
         "userknownhostsfile": "/dev/null",
     }
     assert {key: config[key] for key in expected} == expected
+    # OpenSSH 10 prints this flag as "true", earlier releases as "yes".
+    assert config["tcpkeepalive"] in {"true", "yes"}
 
 
 def test_a_caller_supplied_known_hosts_file_is_never_rewritten(

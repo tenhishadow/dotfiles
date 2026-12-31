@@ -11,8 +11,9 @@ them mechanical instead of prose:
      enforced, never a closed word list.
   2. Every literal ``notify`` value resolves to a handler name that exists in
      the same role (the exact-match rule between ``notify`` and handler names).
+     This includes names that role variables carry as data for a loop.
 
-It walks the YAML structurally (plays, pre_tasks/tasks/post_tasks/handlers,
+It walks names structurally (plays, pre_tasks/tasks/post_tasks/handlers,
 and nested block/rescue/always) so ``name:`` keys that are module parameters
 or loop-item data are never mistaken for task names. Run via the uv
 environment so PyYAML is available:
@@ -29,9 +30,9 @@ from pathlib import Path
 import yaml
 
 # A play/task/handler name: "<Domain> | <Verb> <object>".
-# Domain starts with a letter, may carry product casing and spaces.
+# Domain starts with a capital, may carry product casing and spaces.
 # After the single " | " separator: a capitalized verb and a non-empty object.
-NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 ]*\| [A-Z][A-Za-z0-9]*\s+\S.*$")
+NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9 ]*\| [A-Z][A-Za-z0-9]*\s+\S.*$")
 SEPARATOR = " | "
 
 BLOCK_KEYS = ("block", "rescue", "always")
@@ -105,14 +106,30 @@ def collect_handler_names(root: Path) -> dict[str, set[str]]:
     return handlers
 
 
+def descriptor_mappings(node):
+    """Walk role data that supplies handler names to looped tasks."""
+    if isinstance(node, dict):
+        yield node
+        node = node.values()
+    elif not isinstance(node, list):
+        return
+    for value in node:
+        yield from descriptor_mappings(value)
+
+
 def collect_notifies(path: Path):
-    """Yield literal notify handler names referenced by tasks in a file."""
-    for task in iter_tasks(load_yaml(path)):
-        notify = task.get("notify")
-        values = notify if isinstance(notify, list) else [notify]
-        for value in values:
-            if isinstance(value, str) and "{{" not in value:
-                yield value
+    """Inspect task directives or role data, never module arguments."""
+    doc = load_yaml(path)
+    entries = (
+        descriptor_mappings(doc)
+        if path.parent.name in {"defaults", "vars"}
+        else iter_tasks(doc)
+    )
+    for entry in entries:
+        notify = entry.get("notify")
+        for name in notify if isinstance(notify, list) else [notify]:
+            if isinstance(name, str) and "{{" not in name:
+                yield name
 
 
 def check_names(root: Path, files: list[Path]) -> list[str]:
@@ -165,7 +182,10 @@ def main() -> int:
             + glob.glob(str(root / "playbook_*.yml"))
         )
     ]
-    problems = check_names(root, files) + check_notify(root, files)
+    variables = sorted(root.glob("roles/*/defaults/*.yml")) + sorted(
+        root.glob("roles/*/vars/*.yml")
+    )
+    problems = check_names(root, files) + check_notify(root, files + variables)
     if problems:
         print("ansible semantic violations:")
         for problem in problems:

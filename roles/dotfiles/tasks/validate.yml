@@ -13,6 +13,7 @@
       - dotfiles_directories is not string
       - dotfiles_mapping is sequence
       - dotfiles_mapping is not string
+      - dotfiles_mapping | selectattr('enabled', 'defined') | rejectattr('enabled', 'boolean') | length == 0
       - dotfiles_legacy_directory_links is sequence
       - dotfiles_legacy_directory_links is not string
       - dotfiles_baseline_files is sequence

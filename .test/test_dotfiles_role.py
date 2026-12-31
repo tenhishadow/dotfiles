@@ -6,12 +6,14 @@ Each home is one inventory host, so a few Ansible starts cover all of them.
 import json
 import os
 import stat
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
 
 from assert_ansible_convergence import check_stats
+from workstation_report import PLAN_ACTIONS
 
 LINKS = (".alpharc", ".config/app/app.conf", "skills/demo/SKILL.md", "zeta")
 SEEDS = ("keptrc", "migratedrc", "seedrc")
@@ -141,8 +143,9 @@ def _populate_homes(homes, payload, foreign):
     (homes / "nested/seedrc").mkdir()
     _write(homes / "nested/extra")
     (homes / "nested/payload").symlink_to(payload)
-    # Nobody can write there, so a broken check stays harmless.
-    (homes / "nested/root_owned").symlink_to("/proc")
+    # Only the owner is wrong: root could write there. Nobody can create a file
+    # in sysfs, so a broken check stays harmless.
+    (homes / "nested/root_owned").symlink_to("/sys/kernel")
     (homes / "nested/closed").mkdir(mode=0o600)
     (homes / "nested/readonly").mkdir(mode=0o500)
 
@@ -206,7 +209,15 @@ def _host(root, name):
         "dotfiles_legacy_directory_links": entries(
             ["skills/demo"] if LINKS[2] in scope.get("links", ()) else []
         ),
-        "dotfiles_mapping": entries(scope.get("links", ())),
+        "dotfiles_mapping": [
+            *entries(scope.get("links", ())),
+            {
+                "name": "disabled_link",
+                "enabled": False,
+                "payload": ".alpharc",
+                "dest": f"{home}/unused/link",
+            },
+        ],
         "dotfiles_baseline_files": entries(scope.get("seeds", ())),
         "dotfiles_directories": [
             {"path": f"{home}/{path}/dir"} for path in scope.get("extra", ())
@@ -301,6 +312,25 @@ def _actions(runs, name):
     }
 
 
+def test_the_report_knows_exactly_the_actions_that_the_role_plans(
+    runs, repo_root, run_command
+):
+    planned = set()
+    for name in HOMES:
+        plan = runs.root / f"homes/{name}.json"
+        entries = json.loads(plan.read_text(encoding="utf-8"))
+        script = repo_root / ".test/workstation_report.py"
+        result = run_command(
+            [sys.executable, script, "dotfiles-plan", "--plan", plan]
+        )
+        assert result.returncode == 0, result.stderr
+        lines = result.stdout.splitlines()
+        for entry in entries:
+            assert f"{entry['path']} ({entry['found']})" in lines
+            planned.add(entry["action"])
+    assert planned == set(PLAN_ACTIONS)
+
+
 def test_plan_and_check_modes_write_nothing(runs):
     assert runs.plan.before == runs.plan.after == runs.check.after
     for name in ("linked", "seeded"):
@@ -380,6 +410,7 @@ def test_links_replace_only_repository_links(runs):
         link = runs.root / "homes/linked" / path
         assert str(link.readlink()) == f"{payload}/{path}"
     assert "removed" not in after
+    assert "unused" not in after
     for path in ("foreign", "kept/file", ".pam_environment"):
         assert after[path] == before[path]
 

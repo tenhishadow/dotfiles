@@ -37,3 +37,74 @@ def test_notify_resolves_only_handlers_in_its_role(
             "'Service | Restart service' has no matching handler name"
         ]
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "accepted"),
+    [
+        ("System | Install package", True),
+        ("Install package", False),
+        ("system | Install package", False),
+        ("System | install package", False),
+        ("System | Install", False),
+        ("System | Install | Package", False),
+    ],
+)
+def test_names_need_a_domain_a_verb_and_an_object(
+    tmp_path: Path, name, accepted
+):
+    path = tmp_path / "roles/alpha/tasks/main.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"- name: Alpha | Group tasks\n  block:\n    - name: {name}\n",
+        encoding="utf-8",
+    )
+    problems = check_ansible_semantics.check_names(tmp_path, [path])
+    assert len(problems) == (not accepted), problems
+
+
+def test_handler_names_stored_in_defaults_must_exist(tmp_path: Path):
+    role = tmp_path / "roles/alpha"
+    for directory in ("defaults", "handlers"):
+        (role / directory).mkdir(parents=True)
+    defaults = role / "defaults/main.yml"
+    defaults.write_text(
+        "alpha_dropins:\n"
+        "  - {name: a, notify: Service | Restart service}\n"
+        "  - {name: b, notify: Service | Restart renamed service}\n"
+        "  - {name: c, notify: '{{ alpha_handler }}'}\n",
+        encoding="utf-8",
+    )
+    (role / "handlers/main.yml").write_text(
+        "- name: Service | Restart service\n", encoding="utf-8"
+    )
+    assert check_ansible_semantics.check_notify(tmp_path, [defaults]) == [
+        "roles/alpha/defaults/main.yml: notify "
+        "'Service | Restart renamed service' has no matching handler name"
+    ]
+
+
+@pytest.mark.parametrize("section", ["tasks", "handlers"])
+def test_only_task_notifications_require_handlers(tmp_path: Path, section):
+    path = tmp_path / f"roles/alpha/{section}/main.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        """\
+- block:
+    - ansible.builtin.debug:
+        msg: {notify: enabled}
+      vars: {notify: example}
+  rescue:
+    - ansible.builtin.debug: {}
+      notify: [Missing, '{{ handler }}']
+  always:
+    - ansible.builtin.debug: {}
+      notify: Another
+""",
+        encoding="utf-8",
+    )
+    assert check_ansible_semantics.check_notify(tmp_path, [path]) == [
+        f"roles/alpha/{section}/main.yml: notify '{name}' "
+        "has no matching handler name"
+        for name in ("Missing", "Another")
+    ]

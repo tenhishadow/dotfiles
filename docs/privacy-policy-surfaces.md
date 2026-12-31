@@ -153,7 +153,7 @@ exporters, `otel.log_user_prompt=false` and `otel.tool_result.max_bytes=0`.
 They also apply to an existing local `~/.codex/config.toml`, take effect on
 the next launch through the launcher, and come before the caller's arguments,
 so an explicit `-c` from the caller placed before the subcommand still wins.
-The pinned Codex `0.177.4` keeps the defaults when the caller's `-c` follows a
+Codex `0.177.4` keeps the defaults when the caller's `-c` follows a
 subcommand such as `exec`, `resume` or `app-server`; Codex `0.150.1` drops
 all of them in that case, so install the locked runtime with
 `go-task codex:install`. The fallback system binaries are not pinned. In
@@ -185,9 +185,10 @@ recorded in `dotfiles/.agents/skills/ponytail/SKILL.md`. The managed cross-agent
 copy defaults to lite, and Codex may invoke it only explicitly.
 
 Every key in the portable example and profiles exists in the configuration
-schema of the pinned Codex `0.177.4` and of `0.150.1`. The bundled model
-catalog, reasoning levels and the hook `PreToolUse` input and denial output
-were last checked against Codex `0.159.2`; re-check them after a lock update.
+schema of Codex `0.177.4` and of `0.150.1`. The bundled model catalog, reasoning
+levels and the hook `PreToolUse` input and denial output were last checked
+against Codex `0.159.2`. The lock may pin a newer release than either check;
+the weekly dependency PR asks for a new check when it moves Codex.
 Account-specific model and connector access still depends on the signed-in
 account. MCP allowlists must match the configured servers' advertised tools.
 DeepWiki uses `ask_wiki_question` and remains disabled by default. Tool

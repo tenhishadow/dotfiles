@@ -264,7 +264,7 @@ For repository validation, run:
 go-task lint
 go-task browser-policies:check
 go-task verify
-git diff --check
+go-task diff-check
 ```
 
 The role validates common variables, target shapes, target names, absolute
@@ -283,7 +283,15 @@ go-task browser-policies
 
 Apply `state: absent` while a target is still declared and enabled; only then
 disable or remove the target from inventory. Disabling a target skips it and
-does not discover or delete a previously managed file.
+does not discover or delete a previously managed file. The same holds for the
+family switches, `browser_policies_enabled`, and a target whose directory or
+file name changes. Chromium-based browsers load every file in the policy
+directory, so one left under the old name stays active. Remove one family before
+such a change:
+
+```bash
+go-task browser-policies -- --tags browser_policies_chromium -e browser_policies_state=absent
+```
 
 Removing policy files does not remove data already stored in browser,
 Thunderbird, or VS Code profiles.

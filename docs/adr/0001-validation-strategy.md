@@ -23,7 +23,7 @@ Validation has five layers:
 | Logic and CLI contracts | pytest discovered by `go-task test:python` | Reusable validators, security-hook I/O, and real Taskfile/command boundaries accept valid inputs and reject known-bad inputs. |
 | Input | `ansible.builtin.assert` in each role plus `.test/role_contracts.yml` | Public variables are valid before mutation; destructive path and filename boundaries reject known-bad inputs. |
 | Observable state | `.test/system/verify.yml` in a disposable Arch container | Managed links, files, ownership, modes, selected content, policy JSON, and container guards match the applied configuration. |
-| Convergence | `ansible.posix.json` plus `.test/assert_ansible_convergence.py` | Each expected host completes tasks and reports zero changes, failures, ignored failures, rescued failures and unreachables. Missing counters fail the check. |
+| Convergence | `ansible.posix.json` plus `.test/assert_ansible_convergence.py` | Each reported host completes tasks and reports zero changes, failures, ignored failures, rescued failures and unreachables. Missing counters fail the check. |
 
 `go-task test:system` first applies the aggregate `go-task all` order with
 package and AUR installation skipped. It then verifies observable state and
@@ -158,7 +158,7 @@ to replace demonstrated duplication or cover an otherwise untested boundary.
 
 The unprivileged container deliberately does not validate:
 
-- systemd service enablement, restart handlers, or boot behavior;
+- systemd service enablement, restart handlers including SSHD, or boot behavior;
 - virtual-machine-specific time synchronization behavior;
 - host Docker daemon configuration and effective group access;
 - AUR builds or installation of the full workstation package manifest;

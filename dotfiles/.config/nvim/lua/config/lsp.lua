@@ -6,31 +6,7 @@ local executable = require("utils.executable")
 local keymaps = require("config.keymaps_spec")
 local languages = require("config.languages")
 
-local has_modern_lsp = vim.lsp and vim.lsp.config and vim.lsp.enable
-local has_lspconfig, lspconfig = false, nil
-
-if not has_modern_lsp then
-  has_lspconfig, lspconfig = pcall(require, "lspconfig")
-end
-
-local function has_any(cmds)
-  return executable.has_any(cmds)
-end
-
-local function dirname(path)
-  if vim.fs and vim.fs.dirname then
-    return vim.fs.dirname(path)
-  end
-  return vim.fn.fnamemodify(path, ":p:h")
-end
-
-local function buffer_dir(bufnr)
-  local name = vim.api.nvim_buf_get_name(bufnr)
-  if name == "" then
-    return nil
-  end
-  return dirname(name)
-end
+local has_any = executable.has_any
 
 local function make_capabilities()
   local capabilities = vim.lsp.protocol.make_client_capabilities()
@@ -41,13 +17,6 @@ local function make_capabilities()
   return capabilities
 end
 
-local function server_name(modern_name, legacy_name)
-  if has_modern_lsp then
-    return modern_name
-  end
-  return legacy_name or modern_name
-end
-
 local diagnostic_icons = {
   Error = "E",
   Warn = "W",
@@ -56,10 +25,6 @@ local diagnostic_icons = {
 }
 
 local function setup_diagnostics()
-  if not (vim.diagnostic and vim.diagnostic.config) then
-    return
-  end
-
   local sev = vim.diagnostic.severity
   vim.diagnostic.config({
     virtual_text = false,
@@ -79,15 +44,9 @@ local function setup_diagnostics()
 end
 
 local function diagnostic_jump(count)
-  if vim.diagnostic.jump then
-    return function()
-      vim.diagnostic.jump({ count = count, float = true })
-    end
+  return function()
+    vim.diagnostic.jump({ count = count, float = true })
   end
-  if count < 0 then
-    return vim.diagnostic.goto_prev
-  end
-  return vim.diagnostic.goto_next
 end
 
 local inlay_hint_filetypes = {
@@ -95,12 +54,6 @@ local inlay_hint_filetypes = {
   lua_ls = { lua = true },
   pylsp = { python = true },
   pyright = { python = true },
-  tsserver = {
-    javascript = true,
-    javascriptreact = true,
-    typescript = true,
-    typescriptreact = true,
-  },
   ts_ls = {
     javascript = true,
     javascriptreact = true,
@@ -118,15 +71,8 @@ local function supports_inlay_hints(client, bufnr)
 end
 
 local function enable_inlay_hints(client, bufnr)
-  if not supports_inlay_hints(client, bufnr) then
-    return
-  end
-
-  local inlay_hint = vim.lsp.inlay_hint
-  if type(inlay_hint) == "table" and inlay_hint.enable then
-    pcall(inlay_hint.enable, true, { bufnr = bufnr })
-  elseif type(inlay_hint) == "function" then
-    pcall(inlay_hint, bufnr, true)
+  if supports_inlay_hints(client, bufnr) then
+    pcall(vim.lsp.inlay_hint.enable, true, { bufnr = bufnr })
   end
 end
 
@@ -164,20 +110,6 @@ local function setup_attach()
       end
     end,
   })
-end
-
-local function configure(name, opts)
-  opts = opts or {}
-
-  if has_modern_lsp then
-    vim.lsp.config(name, opts)
-    vim.lsp.enable(name)
-    return
-  end
-
-  if has_lspconfig and lspconfig[name] then
-    lspconfig[name].setup(opts)
-  end
 end
 
 local function merge_tables(dst, src)
@@ -228,15 +160,7 @@ local function add_schema_settings(configs)
       end)
     end
 
-    configs.yamlls.filetypes = {
-      "yaml",
-      "yaml.docker-compose",
-      "yaml.github-actions",
-      "yaml.gitlab",
-      "yaml.kubernetes",
-      "yaml.kustomize",
-      "yaml.helm-values",
-    }
+    configs.yamlls.filetypes = vim.list_extend({ "yaml" }, languages.yaml_filetypes)
     configs.yamlls.settings = {
       yaml = {
         completion = true,
@@ -293,29 +217,10 @@ local function build_server_configs(capabilities)
     }
   end
 
-  for _, server in ipairs({
-    { name = "ansiblels" },
-    { name = "bashls" },
-    { name = "cue" },
-    { name = "docker_compose_language_service" },
-    { name = "dockerls" },
-    { name = "eslint" },
-    { name = "gh_actions_ls" },
-    { name = "gitlab_ci_ls" },
-    { name = "gopls" },
-    { name = "helm_ls" },
-    { name = "jsonnet_ls" },
-    { name = "jsonls" },
-    { name = "lua_ls" },
-    { name = "regols" },
-    { name = "ruby_lsp" },
-    { name = "terraformls" },
-    { name = "tofu_ls" },
-    { name = "ts_ls" },
-    { name = "yamlls" },
-  }) do
-    if has_any(languages.lsp_bins[server.name]) then
-      configs[server_name(server.name, server.legacy)] = configs[server.name] or {}
+  -- One Python server is chosen above; systemd_lsp gets its own root below.
+  for name, bins in pairs(languages.lsp_bins) do
+    if not vim.list_contains({ "pylsp", "pyright", "systemd_lsp" }, name) and has_any(bins) then
+      configs[name] = {}
     end
   end
 
@@ -394,35 +299,23 @@ local function build_server_configs(capabilities)
     configs.tofu_ls.filetypes = { "opentofu", "opentofu-vars" }
   end
 
-  local typescript_server = server_name("ts_ls", "tsserver")
-  if configs[typescript_server] then
-    configs[typescript_server].cmd = { "typescript-language-server", "--stdio" }
+  if configs.ts_ls then
+    configs.ts_ls.cmd = { "typescript-language-server", "--stdio" }
     -- Automatic type acquisition installs @types packages from the npm
     -- registry for untyped imports; keep TypeScript on local types only.
-    configs[typescript_server].init_options = vim.tbl_deep_extend(
-      "force",
-      configs[typescript_server].init_options or {},
-      { disableAutomaticTypingAcquisition = true }
-    )
+    configs.ts_ls.init_options = { disableAutomaticTypingAcquisition = true }
   end
 
   if has_any(languages.lsp_bins.systemd_lsp) then
-    local root_dir
-    if has_modern_lsp then
-      root_dir = function(bufnr, on_dir)
-        local root = buffer_dir(bufnr)
-        if root then
-          on_dir(root)
-        end
-      end
-    else
-      root_dir = dirname
-    end
-
-    configs[server_name("systemd_lsp", "systemd_ls")] = {
+    configs.systemd_lsp = {
       cmd = { "systemd-language-server" },
       filetypes = { "systemd" },
-      root_dir = root_dir,
+      root_dir = function(bufnr, on_dir)
+        local name = vim.api.nvim_buf_get_name(bufnr)
+        if name ~= "" then
+          on_dir(vim.fs.dirname(name))
+        end
+      end,
     }
   end
 
@@ -436,10 +329,6 @@ local function build_server_configs(capabilities)
 end
 
 function M.setup()
-  if not has_modern_lsp and not has_lspconfig then
-    return
-  end
-
   setup_diagnostics()
   setup_attach()
 
@@ -447,7 +336,8 @@ function M.setup()
   local configs = build_server_configs(capabilities)
 
   for server, config in pairs(configs) do
-    configure(server, config)
+    vim.lsp.config(server, config)
+    vim.lsp.enable(server)
   end
 end
 

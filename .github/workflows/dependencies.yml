@@ -27,7 +27,6 @@ env:
     .github/tools/**/package-lock.json
     .pre-commit-config.yaml
     Taskfile.yml
-    pyproject.toml
     requirements.yml
     uv.lock
     dotfiles/.config/nvim/lazy-lock.json
@@ -182,6 +181,8 @@ jobs:
             printf '````\n'
             git diff --cached --quiet -- 'dotfiles/.local/share/codex-*' ||
               printf 'After pulling the merged change, run go-task codex:install.\n'
+            git diff --cached --quiet -- 'dotfiles/.local/share/codex-cli/*' ||
+              printf 'Re-check the Codex versions in docs/privacy-policy-surfaces.md.\n'
             printf '%s\n' "$delimiter"
           } | tr -d '\r' >> "$GITHUB_OUTPUT"
 

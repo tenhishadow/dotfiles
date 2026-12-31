@@ -85,11 +85,13 @@ def _skip_explicit_options(
 
 
 def _unwrap(words: list[str]) -> list[str] | None:
-    """Remove a small set of common wrappers with explicit option syntax."""
+    """Remove assignments and a few wrappers with explicit option syntax."""
     index = 0
     while index < len(words):
         executable = os.path.basename(words[index])
-        if executable == "command":
+        if ASSIGNMENT.match(words[index]):
+            index += 1
+        elif executable == "command":
             index += 1
             if index < len(words) and words[index] in {"-v", "-V"}:
                 return None
@@ -100,9 +102,6 @@ def _unwrap(words: list[str]) -> list[str] | None:
             )
         elif executable == "env":
             index = _skip_explicit_options(words, index + 1, {"-i"}, {"-u"})
-            if index is not None:
-                while index < len(words) and ASSIGNMENT.match(words[index]):
-                    index += 1
         else:
             return words[index:]
         if index is None:

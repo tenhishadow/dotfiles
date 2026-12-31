@@ -241,7 +241,7 @@ system_packages:
   - tombi
   - vale
   - yamlfmt
-  - markdownlint-cli
+  - markdownlint-cli2
   # : }}}
 
   # : ai {{{

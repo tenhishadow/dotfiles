@@ -36,5 +36,4 @@ Use `CONTRIBUTING.md` for commit/PR and release contracts, and
   and cleanup. Check fresh-checkout inputs and declared setup; ignored local
   runtimes cannot be required by a static contract check.
 - For changed routing, labels, or templates, update the corresponding command
-  or ownership contract only where it becomes inaccurate. Markdown-only
-  instruction changes do not require runtime or container suites.
+  or ownership contract only where it becomes inaccurate.

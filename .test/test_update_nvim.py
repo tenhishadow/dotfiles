@@ -1,4 +1,4 @@
-"""Exercise the plugin updater's process exit contract without a network."""
+"""Neovim maintenance commands report failures without using a network."""
 
 import json
 import os
@@ -7,9 +7,49 @@ import shutil
 import pytest
 
 NVIM = shutil.which("nvim")
+TASK = shutil.which("go-task") or shutil.which("task")
 pytestmark = pytest.mark.skipif(
     not NVIM, reason="Neovim is required for updater process tests"
 )
+
+
+def test_failed_keymap_generator_keeps_the_manual_and_fails_the_check(
+    run_command, tmp_path, repo_root
+):
+    """Neovim itself exits with status 0 when a Lua error precedes +qa."""
+    spec = "dotfiles/.config/nvim/lua/config/keymaps_spec.lua"
+    for path in ("Taskfile.yml", ".test/nvim/keymap_docs.lua", spec):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(repo_root / path, tmp_path / path)
+    manual = tmp_path / "docs/nvim-keymaps.md"
+
+    def run(task):
+        return run_command(
+            [TASK, "--silent", task],
+            cwd=tmp_path,
+            env=os.environ | {"XDG_STATE_HOME": str(tmp_path / "state")},
+            timeout=30,
+        )
+
+    assert run("docs:nvim-keymaps").returncode == 0
+    generated = manual.read_text(encoding="utf-8")
+    assert generated == (repo_root / "docs/nvim-keymaps.md").read_text(
+        encoding="utf-8"
+    )
+    assert run("docs:nvim-keymaps:check").returncode == 0
+
+    text = (tmp_path / spec).read_text(encoding="utf-8")
+    duplicate = "table.insert(M.sections[2].maps, M.sections[1].maps[1])\n"
+    (tmp_path / spec).write_text(
+        text.removesuffix("return M\n") + duplicate + "return M\n",
+        encoding="utf-8",
+    )
+    failed = run("docs:nvim-keymaps")
+    assert failed.returncode != 0
+    assert "duplicate keymap" in failed.stderr
+    assert manual.read_text(encoding="utf-8") == generated
+    manual.write_text("", encoding="utf-8")
+    assert run("docs:nvim-keymaps:check").returncode != 0
 
 
 @pytest.mark.parametrize(

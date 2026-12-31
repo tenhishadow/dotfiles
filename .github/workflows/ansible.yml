@@ -73,6 +73,7 @@ jobs:
               - 'dotfiles/**'
               - '.test/system/**'
               - '.test/assert_ansible_convergence.py'
+              - '.test/workstation_report.py'
               - '!**/{AGENTS,README}.md'
             ansible_exec:
               - *shared
@@ -159,7 +160,12 @@ jobs:
       # The static job runs the same tests with the Ubuntu versions.
       - name: Test the shell payload with the macOS Bash and Git
         if: runner.os == 'macOS'
-        run: task test:python -- .test/test_dotfiles_payload.py
+        run: |
+          # A newer Bash first on PATH would make this leg prove nothing.
+          export PATH="/bin:$PATH"
+          bash --version | grep -F 'version 3.2.'
+          test ! -L "${RUNNER_TEMP}/home/.gnupg/gpg-agent.conf"
+          task test:python -- .test/test_dotfiles_payload.py
 
   nvim:
     name: neovim (archlinux)

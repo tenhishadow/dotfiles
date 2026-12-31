@@ -10,8 +10,11 @@ Renovate PR creation is disabled in `renovate.json`. Its native lock-file
 maintenance cannot join ordinary dependency updates, and Neovim needs its
 native plugin manager. Running both producers would recreate the fragmented
 queue. The pinned Renovate CLI remains available for read-only extraction via
-`go-task deps-report:github-actions`; this command explicitly enables only its
-local dry run. Existing remote Renovate PRs are not closed by a local edit.
+`go-task deps-report:github-actions`. It runs against a temporary copy of
+the current workflow and action YAML, including non-ignored pending files.
+It fails if Renovate finds no Actions or misses either bootstrap pin (uv or
+Task). A successful extraction can still report skipped version lookups
+when GitHub authentication is unavailable.
 
 ## Coverage
 
@@ -20,7 +23,7 @@ local dry run. Existing remote Renovate PRs are not closed by a local edit.
 | Python tools | `uv lock --upgrade`; `pyproject.toml` stays unpinned and `uv.lock` records resolved versions. |
 | Ansible collections | Latest stable Galaxy releases in `requirements.yml`. |
 | npm packages | Exact direct versions and transitive locks for managed Codex/MCP packages and `.github/tools/`. Lifecycle scripts are disabled. |
-| Neovim plugins | Lazy updates every declared lock entry in a temporary HOME and XDG workspace. |
+| Neovim plugins | Lazy updates every declared lock entry in a temporary HOME and XDG workspace. A change that removes a plugin also deletes its pin, or the next refresh stops there. |
 | Pre-commit hooks | Native `pre-commit autoupdate --freeze` records full commit SHAs and version comments; the updater normalizes frozen-comment spacing for Prettier. |
 | GitHub Actions | Pinact updates version comments and full commit SHAs in workflows and local composite actions. |
 | Repository tools | Renovate and its required Node minimum together, pinact, and the matching Super-Linter image tag. |

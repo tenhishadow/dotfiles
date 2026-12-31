@@ -57,6 +57,7 @@ dotfiles_mapping:
     payload: .gnupg/gpg.conf
     dest: "{{ dotfiles_gnupg_dir }}/gpg.conf"
   - name: gpg_agent
+    enabled: "{{ ansible_facts.system != 'Darwin' }}"
     payload: .gnupg/gpg-agent.conf
     dest: "{{ dotfiles_gnupg_dir }}/gpg-agent.conf"
   - name: curlrc
@@ -101,9 +102,6 @@ dotfiles_mapping:
   - name: kitty_gruvbox_light_soft
     payload: .config/kitty/gruvbox_light_soft.conf
     dest: "{{ dotfiles_config_dir }}/kitty/gruvbox_light_soft.conf"
-  - name: kde_keyboard
-    payload: .config/kxkbrc
-    dest: "{{ dotfiles_config_dir }}/kxkbrc"
   - name: k9s_config
     payload: .config/k9s/config.yaml
     dest: "{{ dotfiles_config_dir }}/k9s/config.yaml"
@@ -125,9 +123,6 @@ dotfiles_mapping:
   - name: httpie_config
     payload: .config/httpie/config.json
     dest: "{{ dotfiles_config_dir }}/httpie/config.json"
-  - name: mimeapps
-    payload: .config/mimeapps.list
-    dest: "{{ dotfiles_config_dir }}/mimeapps.list"
   - name: environment_d
     payload: .config/environment.d/99-dotfiles.conf
     dest: "{{ dotfiles_config_dir }}/environment.d/99-dotfiles.conf"
@@ -208,6 +203,15 @@ dotfiles_mapping:
     dest: "{{ dotfiles_home }}/.local/share/codex-cli/locked/package-lock.json"
 
 dotfiles_baseline_files:
+  # Desktop settings tools rewrite these files in place.
+  - name: kde_keyboard
+    payload: .config/kxkbrc
+    dest: "{{ dotfiles_config_dir }}/kxkbrc"
+    mode: "0600"
+  - name: mimeapps
+    payload: .config/mimeapps.list
+    dest: "{{ dotfiles_config_dir }}/mimeapps.list"
+    mode: "0600"
   # htop rewrites its configuration; seed it without linking mutable state.
   - name: htoprc
     payload: .config/htop/htoprc

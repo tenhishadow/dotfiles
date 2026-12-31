@@ -2,8 +2,55 @@
 
 import json
 import os
+import re
+from pathlib import PurePosixPath
 
 import pytest
+import yaml
+
+# Changed paths and the work that consumes them. This table is the independent
+# expectation for the path filters: write it by hand, never from the workflow.
+INTEGRATION_JOBS = "ansible_exec nvim workstation_convergence"
+SELECTED_WORK = {
+    ".github/actions/setup/action.yml": f"{INTEGRATION_JOBS} renovate",
+    ".github/scripts/update_nvim.lua": "nvim",
+    ".github/workflows/ansible.yml": f"{INTEGRATION_JOBS} renovate",
+    ".github/workflows/release.yml": "",
+    ".test/assert_ansible_convergence.py": (
+        "ansible_exec workstation_convergence"
+    ),
+    ".test/conftest.py": "ansible_exec nvim",
+    ".test/nvim/smoke.lua": "nvim",
+    ".test/role_contracts.yml": "",
+    ".test/system/verify.yml": "workstation_convergence",
+    ".test/test_dotfiles_payload.py": "ansible_exec",
+    ".test/test_taskfile.py": "",
+    ".test/test_update_nvim.py": "nvim",
+    ".test/workstation_report.py": "workstation_convergence",
+    "Taskfile.yml": f"{INTEGRATION_JOBS} renovate",
+    "docs/architecture.md": "",
+    "docs/nvim-keymaps.md": "nvim",
+    "dotfiles/.bashrc": "ansible_exec workstation_convergence",
+    "dotfiles/.config/nvim/AGENTS.md": "",
+    "dotfiles/.config/nvim/lua/plugins/lsp.lua": INTEGRATION_JOBS,
+    "inventory/host_vars/this_host/dotfiles.yml": (
+        "ansible_exec workstation_convergence"
+    ),
+    "inventory/host_vars/this_host/system.yml": "workstation_convergence",
+    "playbook_install.yml": "ansible_exec workstation_convergence",
+    "playbook_system.yml": "workstation_convergence",
+    "renovate.json": "renovate",
+    "requirements.yml": INTEGRATION_JOBS,
+    "roles/browser_policies/tasks/main.yml": "workstation_convergence",
+    "roles/dotfiles/tasks/plan.yml": "ansible_exec workstation_convergence",
+    "roles/system/README.md": "",
+    "roles/system/tasks/main.yml": "workstation_convergence",
+    "uv.lock": INTEGRATION_JOBS,
+    # Exclusions apply per file, so the document does not hide the task file.
+    "roles/system/README.md roles/system/tasks/main.yml": (
+        "workstation_convergence"
+    ),
+}
 
 
 @pytest.fixture(name="workflow", scope="module")
@@ -33,18 +80,69 @@ def test_required_gate_covers_all_validation_jobs(workflow):
             # The gate looks a decision up by job name; both must read one plan.
             assert job["if"] == f"needs.static.outputs.{name} == 'true'"
             # Without a classifier result the job must run, not vanish. Only
-            # the schedule may add another condition.
-            decision = jobs["static"]["outputs"][name].replace(
-                "github.event_name != 'schedule' && ", ""
-            )
+            # the user installation leaves scheduled runs.
+            decision = f"steps.changes.outputs.{name} != 'false'"
+            if name == "ansible_exec":
+                decision = f"github.event_name != 'schedule' && {decision}"
             assert (
-                decision
-                == f"${{{{ steps.changes.outputs.{name} != 'false' }}}}"
-            )
+                jobs["static"]["outputs"][name] == f"${{{{ {decision} }}}}"
+            ), name
     # Workflow-wide filters leave required checks permanently pending.
     for event in ("pull_request", "push"):
         assert "paths" not in (workflow["on"][event] or {})
         assert "paths-ignore" not in (workflow["on"][event] or {})
+
+
+def _matches(path, pattern):
+    """Match like the action's glob engine, for one brace group at most."""
+    head, *braces = re.split("[{}]", pattern)
+    choices, tail = braces or ("", "")
+    return any(
+        PurePosixPath(path).full_match(head + choice + tail)
+        for choice in choices.split(",")
+    )
+
+
+@pytest.fixture(name="path_filters", scope="module")
+def fixture_path_filters(workflow):
+    """Return the patterns of each decision, with the shared list expanded."""
+    steps = workflow["jobs"]["static"]["steps"]
+    inputs = next(step for step in steps if step.get("id") == "changes")["with"]
+    # One included file selects a job; an exclusion is final for that file.
+    assert inputs["predicate-quantifier"] == "some-with-excludes"
+    filters = yaml.safe_load(inputs["filters"])
+    shared = filters.pop("shared")
+    return {
+        name: [
+            pattern
+            for entry in patterns
+            for pattern in (shared if entry == shared else [entry])
+        ]
+        for name, patterns in filters.items()
+    }
+
+
+@pytest.mark.parametrize(("changed", "work"), SELECTED_WORK.items())
+def test_path_filters_select_the_work_that_consumes_a_path(
+    path_filters, changed, work
+):
+    assert {
+        name
+        for name, patterns in path_filters.items()
+        for path in changed.split()
+        if any(_matches(path, p) for p in patterns if p[0] != "!")
+        and not any(_matches(path, p[1:]) for p in patterns if p[0] == "!")
+    } == set(work.split())
+
+
+def test_every_path_filter_matches_a_tracked_file(path_filters, git, repo_root):
+    tracked = git(repo_root, "ls-files").splitlines()
+    assert not {
+        pattern
+        for patterns in path_filters.values()
+        for pattern in patterns
+        if not any(_matches(path, pattern.lstrip("!")) for path in tracked)
+    }
 
 
 @pytest.fixture(name="run_gate")
@@ -116,6 +214,16 @@ def test_super_linter_has_no_independent_trigger_or_write_permissions(
     workflow = github_yaml("workflows/github-super-linter.yml")
     assert set(workflow["on"]) == {"workflow_call"}
     assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_super_linter_lints_the_whole_tree_on_every_event(github_yaml):
+    workflow = github_yaml("workflows/github-super-linter.yml")
+    linter = next(
+        step
+        for step in workflow["jobs"]["github-super-linter"]["steps"]
+        if step.get("uses", "").startswith("super-linter/super-linter/")
+    )
+    assert linter["env"]["VALIDATE_ALL_CODEBASE"] == "true"
 
 
 def test_super_linter_leaves_checks_owned_by_static_validation_disabled(
@@ -230,3 +338,22 @@ def test_title_action_preserves_untrusted_text_and_validator_exit_status(
         assert result.returncode == expected, result.stdout + result.stderr
     assert title + "\n" == result.stdout
     assert not (tmp_path / "unexpected-command").exists()
+
+
+def test_labeler_only_writes_metadata_for_same_repository_prs(github_yaml):
+    workflow = github_yaml("workflows/labeler.yml")
+    assert set(workflow["on"]) == {"pull_request"}
+    assert set(workflow["on"]["pull_request"]["types"]) == {
+        "opened",
+        "synchronize",
+        "reopened",
+    }
+    job = workflow["jobs"]["labeler"]
+    assert (
+        "github.event.pull_request.head.repo.full_name == github.repository"
+        in job["if"]
+    )
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+    (step,) = job["steps"]
+    assert step["uses"].startswith("actions/labeler@")
+    assert step["with"]["sync-labels"] == "false"

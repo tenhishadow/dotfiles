@@ -382,7 +382,7 @@ Run these checks for role changes:
 go-task lint
 go-task system:check
 go-task test:system
-git diff --check
+go-task diff-check
 ```
 
 `go-task test:system` verifies Arch package targets with one pacman query, then
@@ -396,10 +396,11 @@ and npm runtime, and requires a zero-change second package pass.
 
 The native role contract test verifies VM, physical-host, disabled, and guarded
 time backend selection. The container uses temporary drop-ins to check both
-directions of the `time` tag and fallback overrides. It cannot cover service
-enablement, real NTP synchronization, SSHD, sysctl loading, Docker daemon
-restart, AUR execution, VM lifecycle, or hardware behavior. A real guest or
-physical host must verify the selected time daemon after check mode. See
+directions of the `time` tag and fallback overrides. It also renders the SSHD
+drop-in from the host inventory and validates it with `sshd -T`. It cannot cover
+service enablement, real NTP synchronization, SSHD restart, sysctl loading,
+Docker daemon restart, AUR execution, VM lifecycle, or hardware behavior. A real
+guest or physical host must verify the selected time daemon after check mode. See
 `docs/adr/0001-validation-strategy.md` for the test boundary.
 
 ## Rollback

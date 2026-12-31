@@ -47,6 +47,15 @@ def test_manifest_templates_resolve_to_package_names(repo_root: Path):
     assert {"cronie", "nodejs-lts-krypton"} <= set(packages)
 
 
+def test_manifest_has_the_markdown_linter_that_the_editor_runs(
+    repo_root: Path,
+):
+    """The Neovim smoke test only skips when this tool is missing."""
+    languages = repo_root / "dotfiles/.config/nvim/lua/config/languages.lua"
+    assert 'markdown = { "markdownlint-cli2" }' in languages.read_text()
+    assert "markdownlint-cli2" in _manifest_packages(repo_root)
+
+
 def test_review_lists_each_manifest_package_once(repo_root: Path):
     manifest = _manifest_packages(repo_root)
     reviewed = [row[0].strip("`") for row in _review_rows(repo_root)]

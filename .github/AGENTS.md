@@ -28,9 +28,9 @@ handoff; `docs/github-labels.md` is the required-label catalog.
 - Keep `.github/labeler.yml` aligned with the current repository structure.
 - Keep labels consumed by automation present in the catalog. Local rule edits
   do not authorize remote label creation, renaming, or deletion.
-- Keep label assignment metadata-only: `pull_request_target` must not check
-  out PR code, execute it, or import its artifacts. Scope write permissions to
-  the job that needs them and use the PR number for concurrency.
+- Keep label assignment metadata-only on same-repository pull requests.
+  Never check out PR code, execute it, or import its artifacts. Scope write
+  permissions to the labeler job and use the PR number for concurrency.
 - Keep `docs/github-labels.md` aligned with labeler rules and issue-template
   labels.
 - Keep issue and PR templates aligned with supported workflows and validation
@@ -74,21 +74,9 @@ keep them concise without inventing a provider character or token limit.
 
 ## Validation
 
-- Run `uv run yamllint .` or `go-task yamllint` for workflow YAML changes.
-- Run `go-task lint:markdown` for Markdown rule or template changes.
-- Run `go-task lint` when automation changes affect Ansible validation paths.
 - For Markdown instructions or template prose, run documentation checks only.
   A path under `.github/` does not by itself require Docker or `go-task verify`.
 - Use the root matrix for executable automation and aggregate runner changes;
   match checks to changed behavior rather than neighboring file types.
 - For Arch convergence workflow changes, run `go-task test:system` when Docker
   is available.
-- Run `go-task superlinter` for repository-wide lint pipeline changes.
-
-## Done Criteria
-
-- Workflow YAML is syntactically clean.
-- Existing CI responsibility boundaries are preserved.
-- Automation changes match current repository conventions.
-- Issue templates, PR templates, labeler rules, Renovate, and AGENTS guidance
-  stay in sync when repository structure changes.

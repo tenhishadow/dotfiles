@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 
 import update_dependencies
 
@@ -136,6 +137,24 @@ def test_gh_token_lookup_is_bounded_and_scoped_to_github_com(monkeypatch):
         text=True,
         timeout=update_dependencies.SHORT_COMMAND_TIMEOUT_SECONDS,
     )
+
+
+def test_only_the_github_api_receives_the_token(monkeypatch):
+    urlopen = mock.MagicMock()
+    urlopen.return_value.__enter__.return_value.read.return_value = "{}"
+    monkeypatch.setattr(update_dependencies.urllib.request, "urlopen", urlopen)
+
+    for url in (
+        "https://registry.npmjs.org/renovate/latest",
+        "https://galaxy.ansible.com/api/v3/",
+        "https://api.github.com/rate_limit",
+    ):
+        update_dependencies._fetch_json(url, github_token="secret")
+
+    assert [
+        call.args[0].get_header("Authorization")
+        for call in urlopen.call_args_list
+    ] == [None, None, "Bearer secret"]
 
 
 @pytest.mark.parametrize(
@@ -262,7 +281,10 @@ def test_galaxy_follows_relative_pagination_and_compares_versions(monkeypatch):
     fetch = mock.Mock(
         side_effect=[
             {"data": [{"version": "9.9.0"}], "links": {"next": next_link}},
-            {"data": [{"version": "10.0.0"}], "links": {"next": None}},
+            {
+                "data": [{"version": "11.0.0-beta.1"}, {"version": "10.0.0"}],
+                "links": {"next": None},
+            },
         ]
     )
     monkeypatch.setattr(update_dependencies, "_fetch_json", fetch)
@@ -315,9 +337,31 @@ def test_npm_discovery_excludes_language_fixtures(tmp_path):
         tmp_path, update_dependencies.NPM_MANIFEST_ROOTS[0] / "locked-package"
     )
     _write_package(tmp_path, Path(".test/nvim/typescript"))
+    _write_package(managed, "node_modules/dependency")
 
     assert update_dependencies._managed_npm_manifests(tmp_path) == (
         managed / "package.json",
+    )
+
+
+def test_every_tracked_npm_lock_is_refreshed_and_publishable(
+    repo_root, git, github_yaml
+):
+    locks = git(
+        repo_root, "ls-files", "--", "*package-lock.json", ":!.test"
+    ).splitlines()
+    manifests = [
+        lock.replace("package-lock.json", "package.json") for lock in locks
+    ]
+    workflow = github_yaml("workflows/dependencies.yml")
+    patterns = workflow["env"]["DEPENDENCY_PATHS"].splitlines()
+
+    assert locks
+    assert {repo_root / name for name in manifests} <= set(
+        update_dependencies._managed_npm_manifests(repo_root)
+    )
+    assert {*locks, *manifests} <= set(
+        git(repo_root, "ls-files", "--", *patterns).splitlines()
     )
 
 
@@ -508,6 +552,19 @@ def test_renovate_preserves_single_writer_and_fixture_boundaries(repo_root):
         "RENOVATE_VERSION" in "\n".join(manager.get("matchStrings", []))
         for manager in config["customManagers"]
     )
+
+
+def test_local_super_linter_image_matches_the_hosted_action(repo_root):
+    workflow = repo_root / ".github/workflows/github-super-linter.yml"
+    hosted = re.search(
+        r"uses: super-linter/super-linter/slim@[0-9a-f]{40} # (v[\d.]+)$",
+        workflow.read_text(),
+        re.MULTILINE,
+    )
+    taskfile = yaml.safe_load((repo_root / "Taskfile.yml").read_text())
+
+    assert hosted
+    assert taskfile["vars"]["SUPERLINTER_IMAGE_TAG"] == f"slim-{hosted[1]}"
 
 
 def test_remote_actions_have_immutable_pins_and_update_comments(repo_root):

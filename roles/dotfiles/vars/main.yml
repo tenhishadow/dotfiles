@@ -7,13 +7,19 @@ dotfiles_timer_link:
   name: nvim_restore_schedule
   payload: ".config/systemd/user/{{ dotfiles_timer }}"
   dest: "{{ dotfiles_config_dir }}/systemd/user/timers.target.wants/{{ dotfiles_timer }}"
+dotfiles_active_mapping: >-
+  {%- set ns = namespace(links=[]) -%}
+  {%- for link in dotfiles_mapping if link.enabled | default(true) -%}
+  {%-   set ns.links = ns.links + [link] -%}
+  {%- endfor -%}
+  {{ ns.links }}
 dotfiles_links: >-
-  {{ dotfiles_mapping + ([dotfiles_timer_link] if dotfiles_nvim_restore_timer_enabled else []) }}
+  {{ dotfiles_active_mapping + ([dotfiles_timer_link] if dotfiles_nvim_restore_timer_enabled else []) }}
 dotfiles_cleanup: >-
   {{ dotfiles_cleanup_paths + ([dotfiles_timer_link.dest]
      if not dotfiles_nvim_restore_timer_enabled and dotfiles_timer_managed else []) }}
 dotfiles_timer_managed: >-
-  {%- set sources = dict(dotfiles_mapping | map(attribute='dest') | zip(dotfiles_mapping | map(attribute='payload'))) -%}
+  {%- set sources = dict(dotfiles_active_mapping | map(attribute='dest') | zip(dotfiles_active_mapping | map(attribute='payload'))) -%}
   {%- set unit = '/systemd/user/' ~ dotfiles_restore_unit -%}
   {{ sources.get(dotfiles_config_dir ~ unit ~ '.timer') == dotfiles_timer_link.payload
      and sources.get(dotfiles_config_dir ~ unit ~ '.service') == '.config' ~ unit ~ '.service' }}
