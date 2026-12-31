@@ -2,9 +2,12 @@
 
 import json
 import os
+import shutil
 import sys
 
 import pytest
+
+import update_dependencies
 
 CI_FILES = {
     ".github/workflows/ansible.yml": (
@@ -26,7 +29,6 @@ DEPENDENCY_FILES = (
     ".github/tools/commitlint/package-lock.json",
     ".pre-commit-config.yaml",
     "Taskfile.yml",
-    "pyproject.toml",
     "requirements.yml",
     "uv.lock",
     "dotfiles/.config/nvim/lazy-lock.json",
@@ -106,7 +108,7 @@ def _repository(tmp_path, git):
     checkout = tmp_path / "repository"
     checkout.mkdir()
     git(checkout, "init", "--quiet")
-    for name in (*DEPENDENCY_FILES, "README.md"):
+    for name in (*DEPENDENCY_FILES, "README.md", "pyproject.toml"):
         path = checkout / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(CI_FILES.get(name, "original\n"))
@@ -254,17 +256,45 @@ def test_ci_behavior_changes_are_rejected(repository, publish, name, old, new):
     assert "CI changes must only update" in result.stderr
 
 
-def test_mixed_patch_is_rejected_before_any_file_is_applied(
-    repository, publish, git
+def test_the_publisher_accepts_the_pins_that_the_updater_writes(
+    repository, publish, git, repo_root, monkeypatch
 ):
-    for name in ("uv.lock", "README.md"):
+    tools = ".github/actions/setup/action.yml"
+    for name in ("Taskfile.yml", tools):
+        shutil.copyfile(repo_root / name, repository / name)
+    git(repository, "commit", "--quiet", "--all", "--message", "real pins")
+    for name, value in {
+        "validate_github_authentication": "token",
+        "_resolve_repository_pins": update_dependencies.RepositoryPins(
+            "99.0.0", "99.0.0", "v5.99.0", "slim-v99.0.0"
+        ),
+        "_latest_github_release": "v99.0.0",
+    }.items():
+        monkeypatch.setattr(
+            update_dependencies, name, lambda *_, value=value: value
+        )
+    update_dependencies.update_repository_pins(repository)
+
+    result = publish()
+
+    assert result.returncode == 0, result.stderr
+    updated = (repository / tools).read_text()
+    assert updated.count('"99.0.0"') == updated.count("# renovate:") > 0
+    assert "slim-v99.0.0" in (repository / "Taskfile.yml").read_text()
+
+
+@pytest.mark.parametrize("unexpected", ["README.md", "pyproject.toml"])
+def test_mixed_patch_is_rejected_before_any_file_is_applied(
+    repository, publish, git, unexpected
+):
+    for name in ("uv.lock", unexpected):
         (repository / name).write_text("unexpected\n", encoding="utf-8")
 
     result = publish()
 
     assert result.returncode != 0
     assert "outside tracked dependency paths" in result.stderr
-    assert "README.md" in result.stderr
+    assert unexpected in result.stderr
     assert not git(repository, "status", "--porcelain")
     assert (repository / "uv.lock").read_text() == "original\n"
 
@@ -312,18 +342,29 @@ def _summary(run_step, tmp_path, git, repository):
 
 
 @pytest.mark.parametrize(
-    ("changed", "reinstall"),
+    ("changed", "follow_ups"),
     [
-        ("uv.lock", False),
-        ("dotfiles/.local/share/codex-cli/locked/package-lock.json", True),
-        ("dotfiles/.local/share/codex-mcp/context7/package-lock.json", True),
+        ("uv.lock", set()),
+        (
+            "dotfiles/.local/share/codex-cli/locked/package-lock.json",
+            {"codex:install", "docs/privacy-policy-surfaces.md"},
+        ),
+        (
+            "dotfiles/.local/share/codex-mcp/context7/package-lock.json",
+            {"codex:install"},
+        ),
     ],
 )
-def test_weekly_summary_requests_a_reinstall_only_for_codex_packages(
-    repository, summary, changed, reinstall
+def test_weekly_summary_asks_for_the_work_that_a_codex_update_needs(
+    repository, summary, changed, follow_ups
 ):
     (repository / changed).write_text("refreshed\n", encoding="utf-8")
-    assert ("codex:install" in summary()) is reinstall
+    text = summary()
+    assert {
+        name
+        for name in ("codex:install", "docs/privacy-policy-surfaces.md")
+        if name in text
+    } == follow_ups
 
 
 def test_weekly_summary_names_each_dependency_inside_one_fence(

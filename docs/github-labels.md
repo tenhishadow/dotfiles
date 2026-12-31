@@ -8,9 +8,10 @@ control release meaning.
 
 ## Pipeline
 
-- The metadata-only workflow uses `pull_request_target` so fork PRs can receive
-  labels. It never checks out or executes PR code; the pinned action reads the
-  trusted repository configuration through the GitHub API.
+- The metadata-only workflow uses `pull_request` for branches in this
+  repository. It skips forks and Dependabot events with read-only tokens.
+  Label those PRs manually. The pinned action reads the rules through the
+  GitHub API without checking out or executing PR code.
 - Permissions are limited to reading repository content and writing PR
   metadata. All required labels already exist; the workflow does not need
   `issues: write` to create them.
@@ -22,8 +23,8 @@ control release meaning.
 
 These boundaries follow the pinned action's
 [permissions and event guidance](https://github.com/actions/labeler#permissions).
-The workflow and trusted configuration change only after they reach the base
-branch; a PR does not activate its own labeler changes.
+Review workflow edits on the PR. After opening or updating a same-repository
+PR, check that the labeler job completed and the expected area labels appear.
 
 ## Path Labels
 

@@ -268,12 +268,13 @@ tasks:
     desc: Report GitHub Actions updates with a local Renovate dry run.
     deps: [deps-renovate]
     cmd: >-
+      python3 .github/scripts/report_actions.py
       npx --yes --package renovate@{{.RENOVATE_VERSION}} renovate
       --platform=local
       --enabled=true
       --dry-run=full
       --require-config=required
-      --enabled-managers=github-actions
+      --enabled-managers=github-actions,custom.regex
       --include-paths='[".github/workflows/**", ".github/actions/**"]'
   update:
     desc: Show incoming live changes, fast-forward the current branch, and apply user-level dotfiles.

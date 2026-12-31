@@ -87,8 +87,10 @@ authorized GitHub settings change; local workflow edits do not update it.
 for an open, ready PR authored and triggered by the repository owner, with its
 head in this repository. It runs after successful CI or when an already
 validated draft becomes ready. Forks, external actors, bots, stale commits,
-failed CI, and existing or pending Copilot reviews are excluded. The workflow
-reads metadata only; it never checks out PR code or imports artifacts.
+failed CI, and existing or pending Copilot reviews are excluded. Weekly and
+release PRs are created with the owner's token, so they count as the owner's.
+The workflow reads metadata only; it never checks out PR code or imports
+artifacts.
 
 After the workflow reaches the default branch:
 
@@ -103,7 +105,8 @@ After the workflow reaches the default branch:
    Keep approving reviews and MCP tool access disabled for this review-only
    setup. Suggested patches do not require cloud-agent fix sessions.
 3. Set repository variable `COPILOT_REVIEW_ENABLED` to `true`. Set it to `false`
-   to stop this workflow. Request any later re-review manually after reviewing
+   to stop this workflow. An unset variable also keeps it disabled, including
+   for the owner's automated PRs. Request any later re-review manually after reviewing
    the changes; it consumes additional quota.
 
 Instruction brevity reduces unnecessary context, but it is not a spending

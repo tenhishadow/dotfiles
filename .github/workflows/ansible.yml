@@ -73,6 +73,7 @@ jobs:
               - 'dotfiles/**'
               - '.test/system/**'
               - '.test/assert_ansible_convergence.py'
+              - '.test/workstation_report.py'
               - '!**/{AGENTS,README}.md'
             ansible_exec:
               - *shared

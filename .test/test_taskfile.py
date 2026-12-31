@@ -39,9 +39,12 @@ if name == "git" and "ls-files" in sys.argv:
 def _task_repo(tmp_path, repo_root, monkeypatch, write_script):
     assert TASK_BINARY, "Install Task to run task boundary tests."
     root = tmp_path / "checkout with spaces"
-    root.mkdir()
-    (root / ".test").mkdir()
-    for path in ("Taskfile.yml", ".test/workstation_report.py"):
+    for path in (
+        "Taskfile.yml",
+        ".test/workstation_report.py",
+        ".github/scripts/report_actions.py",
+    ):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo_root / path, root / path)
     binary_directory = root / "bin"
     for name in (
@@ -723,7 +726,6 @@ def test_dependency_upgrade_checks_access_before_ordered_updates(
 ):
     _nvim_config(task_repo)
     script = task_repo / ".github/scripts/update_dependencies.py"
-    script.parent.mkdir(parents=True)
     script.write_text(
         RECORDER + ("\nraise SystemExit(9)\n" if not authenticated else ""),
         encoding="utf-8",
@@ -833,3 +835,70 @@ if any("smoke.lua" in arg for arg in sys.argv):
     assert (error in output) == callback_error
     assert (result.returncode != 0) == callback_error
     assert not list((task_repo / "scratch").iterdir())
+
+
+@pytest.mark.parametrize(
+    ("actions", "pins", "failure"),
+    [
+        (True, ["go-task/task", "astral-sh/uv"], ""),
+        (False, [], "no GitHub Actions"),
+        (True, [], "Missing bootstrap pins"),
+        (True, ["go-task/task"], "astral-sh/uv"),
+        (True, ["astral-sh/uv"], "go-task/task"),
+    ],
+)
+def test_actions_report_requires_both_managers(
+    task_repo, run_task, actions, pins, failure
+):
+    report = {
+        "msg": "packageFiles with updates",
+        "config": {
+            "github-actions": [{"deps": [{"depName": "actions/checkout"}]}]
+            if actions
+            else [],
+            "regex": [
+                {
+                    "packageFile": ".github/actions/setup/action.yml",
+                    "deps": [{"depName": pin} for pin in pins],
+                }
+            ],
+        },
+    }
+    (task_repo / "renovate.json").write_text("{}")
+    (task_repo / "bin/npx").write_text(
+        RECORDER + '\nPath(os.environ["RENOVATE_LOG_FILE"]).write_text('
+        f"{json.dumps(report)!r})\n"
+    )
+    result = run_task("deps-report:github-actions")
+    assert (result.returncode != 0) == bool(failure), result.stderr
+    if failure:
+        assert failure in result.stderr
+    assert not list((task_repo / "scratch").iterdir())
+
+
+def test_actions_report_uses_pending_files_and_propagates_cli_errors(
+    task_repo, task_git, run_task
+):
+    (task_repo / "renovate.json").write_text("{}")
+    directory = task_repo / ".github/workflows"
+    directory.mkdir()
+    (directory / "ci.yml").write_text("original")
+    task_git("add", ".github/workflows/ci.yml")
+    (directory / "ci.yml").write_text("edited")
+    (directory / "pending.yaml").write_text("pending")
+    (directory / ".gitignore").write_text("ignored.yml\n")
+    (directory / "ignored.yml").write_text("ignored")
+    (task_repo / "bin/npx").write_text(
+        RECORDER
+        + """
+files = Path(".github/workflows")
+assert (files / "ci.yml").read_text() == "edited"
+assert (files / "pending.yaml").read_text() == "pending"
+assert not (files / "ignored.yml").exists()
+sys.exit("fixture CLI failure")
+"""
+    )
+    result = run_task("deps-report:github-actions")
+    assert result.returncode != 0
+    assert "fixture CLI failure" in result.stderr
+    assert "Traceback" not in result.stderr
