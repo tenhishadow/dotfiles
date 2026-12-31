@@ -212,7 +212,7 @@ tasks:
       "${workspace}/cache";
       cp -a dotfiles/.config/nvim "${workspace}/config/nvim";
       printf '%s\n'
-      'return { { "editorconfig/editorconfig-vim", enabled = true, lazy = true } }'
+      'return { { "editorconfig/editorconfig-vim", enabled = true, lazy = true, optional = true } }'
       > "${workspace}/config/nvim/lua/plugins/zz-dependency-update.lua";
       env
       HOME="${workspace}/home"
@@ -331,9 +331,12 @@ tasks:
     cmds:
       - mkdir -p docs
       - >-
+        tmp="$(mktemp)";
+        trap 'rm -f "${tmp}"' EXIT;
         timeout 120s nvim --headless --clean -u NONE
         '+lua dofile(".test/nvim/keymap_docs.lua")'
-        +qa > docs/nvim-keymaps.md
+        +cquit > "${tmp}";
+        cp "${tmp}" docs/nvim-keymaps.md
   docs:nvim-keymaps:check:
     desc: Check the generated Neovim keymap manual.
     cmds:
@@ -342,7 +345,7 @@ tasks:
         trap 'rm -f "${tmp}"' EXIT;
         timeout 120s nvim --headless --clean -u NONE
         '+lua dofile(".test/nvim/keymap_docs.lua")'
-        +qa > "${tmp}";
+        +cquit > "${tmp}";
         diff -u docs/nvim-keymaps.md "${tmp}"
   docs:agents:
     desc: Regenerate the nested AGENTS ownership map.
@@ -568,32 +571,30 @@ tasks:
       - >-
         {{.NVIM_TEST_ENV}}
         timeout 120s nvim --headless --clean -u NONE
-        '+lua dofile(".test/nvim/restore.lua")'
+        '+lua dofile(".test/nvim/restore.lua")' +cquit
       - >-
         {{.NVIM_SMOKE_ENV}}
         timeout 120s nvim --headless
         .test/nvim/vimwiki/index.wiki
-        "+lua dofile('.test/nvim/vimwiki_first_buffer.lua')"
+        "+lua dofile('.test/nvim/vimwiki_first_buffer.lua')" +cquit
       - task: test:nvim:mason-tools
       - >-
         {{.NVIM_SMOKE_ENV}}
         timeout 180s nvim --headless "+lua dofile('.test/nvim/treesitter_install.lua')" +qa
       - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+checkhealth" +qa
-      - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+checkhealth vim.lsp" +qa
-      - >-
-        {{.NVIM_SMOKE_ENV}}
-        timeout 120s nvim --headless "+lua dofile('.test/nvim/smoke.lua')"
+        workspace="$(mktemp -d)";
+        trap 'rm -rf -- "${workspace}"' EXIT;
+        {{.NVIM_SMOKE_ENV}} NVIM_GIT_FIXTURE="${workspace}/git"
+        timeout 120s nvim --headless "+lua dofile('.test/nvim/smoke.lua')" +cquit
+        2>&1 | tee "${workspace}/smoke.log";
+        if grep -F 'vim.schedule callback:' "${workspace}/smoke.log" >/dev/null; then exit 1; fi
   test:nvim:mason-tools:
     desc: Validate the configured Mason tool registry.
     cmds:
       - >-
         {{.NVIM_TEST_ENV}}
         timeout 120s nvim --headless --clean -u NONE
-        '+lua dofile(".test/nvim/mason_tools.lua")'
+        '+lua dofile(".test/nvim/mason_tools.lua")' +cquit
   test:nvim:compat:
     desc: Run Neovim compatibility checks without plugins.
     cmds:
@@ -601,7 +602,12 @@ tasks:
       - >-
         {{.NVIM_TEST_ENV}}
         NVIM_DOTFILES_DISABLE_PLUGINS=1
-        timeout 60s nvim --headless "+lua dofile('.test/nvim/compat.lua')"
+        NVIM_DOTFILES_RESTORE=1
+        timeout 60s nvim --headless "+lua require('config.restore').run()" +cquit
+      - >-
+        {{.NVIM_TEST_ENV}}
+        NVIM_DOTFILES_DISABLE_PLUGINS=1
+        timeout 60s nvim --headless "+lua dofile('.test/nvim/compat.lua')" +cquit
   test:nvim:all:
     desc: Run Neovim smoke and compatibility checks in order.
     cmds:

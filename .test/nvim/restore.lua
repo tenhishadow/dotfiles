@@ -103,8 +103,9 @@ local ok, err = xpcall(function()
   write(workspace .. "/repository/lazy-lock.json", original)
   assert(vim.uv.fs_symlink(workspace .. "/repository/lazy-lock.json", lockfile))
 
+  -- The outcome is true, or the reason that a refused restore must report.
   -- Without a session command, run the scheduled restore.
-  local function restore(succeeds, session)
+  local function restore(outcome, session)
     local output = vim.fn.system({
       "env",
       "HOME=" .. workspace .. "/home",
@@ -131,7 +132,11 @@ local ok, err = xpcall(function()
     })
     local status = vim.v.shell_error
     assert(status ~= 124, "Restore fixture timed out:\n" .. output)
-    assert((status == 0) == succeeds, "Unexpected restore exit " .. status .. ":\n" .. output)
+    assert((status == 0) == (outcome == true), "Unexpected restore exit " .. status .. ":\n" .. output)
+    assert(
+      outcome == true or output:find(outcome, 1, true),
+      "Restore did not report: " .. tostring(outcome) .. "\n" .. output
+    )
   end
 
   restore(true)
@@ -143,20 +148,30 @@ local ok, err = xpcall(function()
   restore(true)
   assert(read(lockfile) == original, "Repeated restore rewrote the canonical lock")
 
+  -- A pin without a declaration, such as a plugin gated by version, is unused.
+  local undeclared = vim.deepcopy(lock)
+  undeclared["restore-undeclared"] = { branch = "main", commit = string.rep("0", 40) }
+  local undeclared_contents = vim.json.encode(undeclared)
+  write(lockfile, undeclared_contents)
+  restore(true)
+  assert(read(lockfile) == undeclared_contents, "Restore removed an undeclared pin")
+  assert(vim.fn.isdirectory(data .. "/restore-undeclared") == 0, "Restore installed an undeclared plugin")
+  write(lockfile, original)
+
   -- A failed fetch must not build the stale checkout.
   git(beta, "checkout", "--quiet", "--detach", newer["restore-beta"])
   local record_build = "git rev-parse HEAD >>built"
   write_specs(record_build)
-  restore(false)
+  restore("Plugin restore failed: restore-beta (fetch)")
   assert(vim.fn.filereadable(beta .. "/built") == 0, "Failed checkout still ran a build")
   assert(vim.uv.fs_rename(workspace .. "/offline", workspace .. "/remotes"))
 
   -- The pinned commit alone does not prove that the files are there, whether
   -- the deletion is staged or not.
   assert(vim.fn.delete(alpha .. "/fixture.txt") == 0)
-  restore(false)
+  restore("Restore left local changes: restore-alpha")
   git(alpha, "rm", "--quiet", "--cached", "fixture.txt")
-  restore(false)
+  restore("Restore left local changes: restore-alpha")
   git(alpha, "checkout", "HEAD", "--", "fixture.txt")
 
   -- The repository can also move while a cold restore starts. The build must see
@@ -171,7 +186,7 @@ local ok, err = xpcall(function()
     write_specs(build, move_lock)
     assert(vim.fn.delete(beta, "rf") == 0)
     for _ = 1, 2 do
-      restore(succeeds)
+      restore(succeeds or "Plugin restore failed: restore-beta (build)")
       write(lockfile, original)
     end
     if succeeds then
@@ -226,28 +241,29 @@ local ok, err = xpcall(function()
   git(alpha, "checkout", "--quiet", "--detach", newer["restore-alpha"])
   assert(vim.fn.delete(beta, "rf") == 0)
   write(plugin_file, "return { invalid Lua\n")
-  restore(false)
+  restore("Cannot restore invalid plugin specs")
   assert(read(lockfile) == original, "Invalid plugin specs rewrote the canonical lock")
   assert(head(alpha) == newer["restore-alpha"], "Invalid specs changed installed plugins")
   assert(vim.fn.isdirectory(beta) == 0, "Invalid specs installed a plugin")
   write_specs()
 
   assert(vim.fn.delete(lockfile) == 0)
-  restore(false)
+  restore("Missing lazy.nvim restore pin")
   assert(vim.fn.filereadable(lockfile) == 0, "Missing canonical lockfile was generated")
   assert(vim.fn.isdirectory(beta) == 0, "Missing lockfile installed an unpinned plugin")
   local malformed_pin = vim.deepcopy(lock)
   malformed_pin["restore-beta"].commit = "invalid"
   local missing_bootstrap = vim.deepcopy(lock)
   missing_bootstrap["lazy.nvim"] = nil
-  for _, contents in ipairs({
-    "{ invalid json\n",
-    unpinned,
-    vim.json.encode(malformed_pin),
-    vim.json.encode(missing_bootstrap),
+  for _, case in ipairs({
+    { "{ invalid json\n", "Missing lazy.nvim restore pin" },
+    { unpinned, "Plugin has no restore pin: restore-beta" },
+    { vim.json.encode(malformed_pin), "Invalid restore pin: restore-beta" },
+    { vim.json.encode(missing_bootstrap), "Missing lazy.nvim restore pin" },
   }) do
+    local contents, reason = unpack(case)
     write(lockfile, contents)
-    restore(false)
+    restore(reason)
     assert(read(lockfile) == contents, "Rejected lockfile was rewritten")
     assert(head(alpha) == newer["restore-alpha"], "Invalid pins changed installed plugins")
     assert(vim.fn.isdirectory(beta) == 0, "Invalid pins installed an unpinned plugin")
@@ -257,17 +273,17 @@ local ok, err = xpcall(function()
   unavailable["restore-beta"].commit = string.rep("0", 40)
   local unavailable_contents = vim.json.encode(unavailable)
   write(lockfile, unavailable_contents)
-  restore(false)
+  restore("Plugin restore failed: restore-beta (checkout)")
   assert(read(lockfile) == unavailable_contents, "Failed Git checkout rewrote the canonical lock")
   assert(vim.fn.delete(beta, "rf") == 0)
   assert(vim.fn.delete(workspace .. "/remotes/restore-beta", "rf") == 0)
   git(alpha, "checkout", "--quiet", "--detach", newer["restore-alpha"])
-  restore(false)
+  restore("Plugin was not installed: restore-beta")
   assert(head(alpha) == lock["restore-alpha"].commit, "One failed plugin blocked the other pins")
 
   assert(vim.fn.delete(config .. "/init.lua") == 0)
   assert(vim.fn.delete(config .. "/lua/config/restore.lua") == 0)
-  restore(false)
+  restore("module 'config.restore' not found")
   assert(read(lockfile) == unavailable_contents, "Missing restore module changed the canonical lock")
 end, debug.traceback)
 

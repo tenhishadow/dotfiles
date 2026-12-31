@@ -315,7 +315,7 @@ code paths stay quiet.
 | `tombi` | 1.12.1-1 | extra | background | managed: `TOMBI_OFFLINE=true` | bin, run, test | Only cached schemas are used; refresh with `TOMBI_OFFLINE=false` for one command. |
 | `vale` | 3.32.0-1 | extra | on request | not needed | bin | `vale sync` downloads styles. |
 | `yamlfmt` | 0.21.0-1 | extra | none | not needed | bin | none |
-| `markdownlint-cli` | 0.49.1-1 | extra | none | not needed | src | Transitive Node.js dependencies not fully audited. |
+| `markdownlint-cli2` | 0.24.2-1 | extra | none | not needed | src | Transitive Node.js dependencies not fully audited. |
 
 ### AI
 

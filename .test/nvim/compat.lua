@@ -192,6 +192,18 @@ end
 
 run_quickfix_checks()
 
+-- A broken health module fails neither :checkhealth nor Neovim, and Neovim 0.13
+-- fills the report later. Tree-sitter is the last section.
+vim.cmd("checkhealth dotfiles")
+local report
+local finished = vim.wait(5000, function()
+  report = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")
+  return report:find("Tree-sitter", 1, true) ~= nil
+end, 10)
+if not finished or not report:find("git found: git", 1, true) then
+  add_error("The dotfiles health check did not finish:\n" .. report)
+end
+
 if #errors > 0 then
   for _, msg in ipairs(errors) do
     vim.api.nvim_echo({ { msg } }, true, {})

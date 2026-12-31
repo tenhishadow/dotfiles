@@ -37,6 +37,16 @@ M.treesitter_install_requirements = {
   },
 }
 
+-- Filetypes that share the parser, server and formatter of plain YAML.
+M.yaml_filetypes = {
+  "yaml.docker-compose",
+  "yaml.github-actions",
+  "yaml.gitlab",
+  "yaml.helm-values",
+  "yaml.kubernetes",
+  "yaml.kustomize",
+}
+
 M.formatters_by_ft = {
   python = { "ruff_format", "black" },
   lua = { "stylua" },
@@ -48,12 +58,6 @@ M.formatters_by_ft = {
   sh = { "shfmt" },
   bash = { "shfmt" },
   yaml = { "yamlfmt" },
-  ["yaml.kubernetes"] = { "yamlfmt" },
-  ["yaml.kustomize"] = { "yamlfmt" },
-  ["yaml.docker-compose"] = { "yamlfmt" },
-  ["yaml.gitlab"] = { "yamlfmt" },
-  ["yaml.github-actions"] = { "yamlfmt" },
-  ["yaml.helm-values"] = { "yamlfmt" },
   markdown = { "markdownlint-cli2" },
 
   json = { "biome" },
@@ -64,6 +68,9 @@ M.formatters_by_ft = {
   typescriptreact = { "biome" },
   css = { "biome" },
 }
+for _, filetype in ipairs(M.yaml_filetypes) do
+  M.formatters_by_ft[filetype] = M.formatters_by_ft.yaml
+end
 
 M.lsp_bins = {
   ansiblels = { "ansible-language-server" },
@@ -159,27 +166,9 @@ M.mason_tools = {
   "yamllint",
 }
 
+-- Mason packages whose executable has another name.
 M.tool_bins = {
-  ["ansible-language-server"] = { "ansible-language-server" },
-  cue = { "cue" },
-  ["docker-compose-language-service"] = { "docker-compose-langserver" },
-  ["dockerfile-language-server"] = { "docker-langserver" },
-  ["gh-actions-language-server"] = { "gh-actions-language-server" },
-  ["gitlab-ci-ls"] = { "gitlab-ci-ls" },
-  ["helm-ls"] = { "helm_ls", "helm-ls" },
-  ["jsonnet-language-server"] = { "jsonnet-language-server" },
-  kubeconform = { "kubeconform" },
-  kustomize = { "kustomize" },
-  ["lua-language-server"] = { "lua-language-server" },
-  opa = { "opa" },
-  pyright = { "pyright-langserver", "pyright" },
-  regal = { "regal" },
-  regols = { "regols" },
-  ["ruby-lsp"] = { "ruby-lsp" },
   ["systemd-lsp"] = { "systemd-language-server" },
-  ["terraform-ls"] = { "terraform-ls" },
-  ["tofu-ls"] = { "tofu-ls" },
-  ["yaml-language-server"] = { "yaml-language-server" },
 }
 
 M.yaml_schemas = {

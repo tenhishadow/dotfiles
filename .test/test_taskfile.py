@@ -775,3 +775,28 @@ def test_pinact_rejects_missing_credentials_before_running(
     assert "GitHub authentication is required" in completed.stderr
     assert "command not found" not in completed.stderr
     assert not (task_repo / "calls.jsonl").exists()
+
+
+@pytest.mark.parametrize("callback_error", [False, True])
+def test_neovim_smoke_rejects_uncaught_callbacks(
+    task_repo, run_task, callback_error
+):
+    _nvim_config(task_repo)
+    (task_repo / "bin/grep").unlink()
+    error = "vim.schedule callback: fixture error"
+    (task_repo / "bin/nvim").write_text(
+        RECORDER
+        + f"""
+if any("smoke.lua" in arg for arg in sys.argv):
+    if {callback_error}:
+        print({error!r}, file=sys.stderr)
+    print("Smoke OK")
+""",
+        encoding="utf-8",
+    )
+    result = run_task("test:nvim")
+    output = result.stdout + result.stderr
+    assert "Smoke OK" in output
+    assert (error in output) == callback_error
+    assert (result.returncode != 0) == callback_error
+    assert not list((task_repo / "scratch").iterdir())

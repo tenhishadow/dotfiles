@@ -25,8 +25,9 @@ Follow the root and `dotfiles/AGENTS.md` for shared rules.
 ## Startup and restore
 
 - Call `require("lazy").setup` once from `lua/config/lazy.lua`. Bootstrap
-  lazy.nvim at its pinned commit. Only `go-task deps-upgrade:nvim` may publish
-  changes to the linked `lazy-lock.json`. Interactive restores can reread it.
+  lazy.nvim at its pinned commit. Only `go-task deps-upgrade:nvim` may move
+  pins in the linked `lazy-lock.json`. A change that adds or removes a plugin
+  also adds or deletes that one pin. Interactive restores can reread the file.
 - Set `NVIM_DOTFILES_RESTORE=1` before scheduled startup. Use one validated
   snapshot for bootstrap, installs and `lua/config/restore.lua`. Fetch only
   missing or drifted plugins. Retry builds at verified pins and never run

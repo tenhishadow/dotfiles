@@ -23,5 +23,4 @@ Use `.test/AGENTS.md` for fixtures and the root Code Review Rules for findings.
   copied config. Dependency refresh may copy back only the intended lockfile.
 - Select smoke, startup, core-compatibility, Mason, and generated-keymap checks
   from the local `AGENTS.md` according to the behavior changed. A core-only
-  simulation does not prove an older Neovim binary works; documentation-only
-  changes need documentation checks.
+  simulation does not prove an older Neovim binary works.

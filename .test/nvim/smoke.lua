@@ -169,43 +169,54 @@ local function lsp_supports(client, method)
   return true
 end
 
-local function get_keymaps(bufnr, lhs)
-  if vim.keymap and vim.keymap.get then
-    return vim.keymap.get("n", lhs, { buffer = bufnr }) or {}
-  end
-  local maps = {}
-  local ok, buf_maps = pcall(vim.api.nvim_buf_get_keymap, bufnr, "n")
-  if not ok then
-    return {}
-  end
-  for _, map in ipairs(buf_maps or {}) do
-    if map.lhs == lhs then
-      table.insert(maps, map)
-    end
-  end
-  return maps
+local function mapping(bufnr, keymap, mode)
+  return vim.api.nvim_buf_call(bufnr, function()
+    return vim.fn.maparg(keymap.lhs, mode, false, true)
+  end)
 end
 
-local function runtime_lhs(lhs)
-  return lhs:gsub("<leader>", vim.g.mapleader or " "):gsub("<localleader>", vim.g.maplocalleader or "\\")
-end
-
-local function run_lsp_keymaps(bufnr, test_name)
-  local mappings = keymaps_spec and keymaps_spec.lsp or {}
-
-  for _, km in ipairs(mappings) do
-    local maps = get_keymaps(bufnr, runtime_lhs(km.lhs))
-    local ok = false
-    for _, map in ipairs(maps) do
-      if map.desc == nil or map.desc == km.desc then
-        ok = true
-        break
+local function check_keymaps(maps, label, bufnr)
+  local other = bufnr and vim.api.nvim_create_buf(false, true)
+  for _, keymap in ipairs(maps) do
+    for _, mode in ipairs(vim.iter({ keymap.mode }):flatten():totable()) do
+      local map = mapping(bufnr or 0, keymap, mode)
+      if map.desc ~= keymap.desc or map.buffer ~= (bufnr and 1 or 0) then
+        add_error(
+          ("Missing %s keymap for %s: %s in mode %s"):format(bufnr and "local" or "global", label, keymap.lhs, mode)
+        )
+      end
+      if other and mapping(other, keymap, mode).desc == keymap.desc then
+        add_error(("Keymap leaked outside %s: %s in mode %s"):format(label, keymap.lhs, mode))
       end
     end
-    if not ok then
-      add_error("Missing LSP keymap for " .. test_name .. ": " .. km.lhs)
+  end
+  if other then
+    vim.api.nvim_buf_delete(other, { force = true })
+  end
+end
+
+local function run_keymap_checks()
+  for _, section in ipairs(keymaps_spec.sections) do
+    if section.name ~= "LSP" and section.name ~= "Git" then
+      check_keymaps(section.maps, section.name)
     end
   end
+
+  -- GitSigns can still be reading the index after the first mapping appears.
+  -- The harness owns this directory until the editor exits.
+  local root = assert(vim.env.NVIM_GIT_FIXTURE)
+  assert(vim.fn.mkdir(root) == 1, "Cannot create Git fixture")
+  assert(vim.fn.writefile({ "tracked" }, root .. "/tracked.txt") == 0)
+  for _, args in ipairs({ { "init", "--quiet" }, { "add", "tracked.txt" } }) do
+    local output = vim.fn.system(vim.list_extend({ "git", "-C", root }, args))
+    assert(vim.v.shell_error == 0, "Git fixture setup failed: " .. output)
+  end
+  local bufnr = open_file(root .. "/tracked.txt")
+  vim.wait(5000, function()
+    return mapping(bufnr, keymaps_spec.git[1], "n").buffer == 1
+  end, 10)
+  check_keymaps(keymaps_spec.git, "Git", bufnr)
+  vim.api.nvim_buf_delete(bufnr, { force = true })
 end
 
 -- Servers that answered a request with content from the open file.
@@ -284,7 +295,7 @@ end
 local function run_lsp_config_checks(client, test)
   for _, check in ipairs(test.lsp.config or {}) do
     local actual = get_path(client.config, check.path)
-    if actual ~= check.value then
+    if not vim.deep_equal(actual, check.value) then
       add_error(
         ("LSP config %s for %s: expected %s, got %s"):format(
           table.concat(check.path, "."),
@@ -314,7 +325,7 @@ local function run_lsp(test, bufnr)
     return
   end
   record("LSP", "attached", test.name .. " (" .. table.concat(expected, "/") .. ")")
-  run_lsp_keymaps(bufnr, test.name)
+  check_keymaps(keymaps_spec.lsp, test.name, bufnr)
   run_lsp_config_checks(client, test)
   run_lsp_request(bufnr, client, test)
   return client
@@ -464,8 +475,9 @@ local function run_treesitter(bufnr, test)
     end
     return
   end
-  local ok_parser = pcall(vim.treesitter.get_parser, bufnr, lang)
-  if not ok_parser then
+  -- A missing parser raises an error or, since Neovim 0.12, returns nil.
+  local ok_parser, parser = pcall(vim.treesitter.get_parser, bufnr, lang)
+  if not (ok_parser and parser) then
     if strict then
       add_error("Treesitter parser failed for " .. test.name .. " (" .. lang .. ")")
     else
@@ -475,6 +487,10 @@ local function run_treesitter(bufnr, test)
     add_error("Treesitter highlighting is inactive for " .. test.name .. " (" .. lang .. ")")
   else
     record("Treesitter", "active", test.name .. " (" .. lang .. ")")
+  end
+  -- The parsers of these two languages indent worse than the bundled rules.
+  if (lang == "python" or lang == "yaml") and vim.bo[bufnr].indentexpr:find("nvim-treesitter", 1, true) then
+    add_error("Treesitter indentation is active for " .. test.name)
   end
 end
 
@@ -546,6 +562,21 @@ local function run_lazy_option_checks()
   local checker = lazy_config.options and lazy_config.options.checker or {}
   if checker.enabled ~= false then
     add_error("lazy.nvim update checker is enabled")
+  end
+  -- Resolve the upgrade gates without installing Mason tools or moving pins.
+  local mode = vim.env.NVIM_USE_MASON
+  vim.env.NVIM_USE_MASON = "auto"
+  local upgrade = require("lazy.core.plugin").Spec.new({
+    { import = "plugins" },
+    { "folke/lazy.nvim" },
+    { "editorconfig/editorconfig-vim", enabled = true, lazy = true, optional = true },
+  })
+  vim.env.NVIM_USE_MASON = mode
+  assert(upgrade:report() == 0, "Cannot resolve upgrade plugin specs")
+  for name in pairs(vim.json.decode(table.concat(vim.fn.readfile(lazy_config.options.lockfile), "\n"))) do
+    if not upgrade.plugins[name] then
+      add_error("Pinned plugin excluded from upgrade: " .. name)
+    end
   end
 end
 
@@ -932,6 +963,7 @@ run_mason_utils_tests()
 run_executable_utils_tests()
 run_vimwiki_command_check()
 run_lazy_option_checks()
+run_keymap_checks()
 run_plugin_checks()
 run_tool_inventory_checks()
 run_save_behavior_checks()
@@ -996,6 +1028,18 @@ local tests = {
       },
       config = {
         { path = { "settings", "yaml", "schemaStore", "enable" }, value = false },
+        {
+          path = { "filetypes" },
+          value = {
+            "yaml",
+            "yaml.docker-compose",
+            "yaml.github-actions",
+            "yaml.gitlab",
+            "yaml.helm-values",
+            "yaml.kubernetes",
+            "yaml.kustomize",
+          },
+        },
       },
     },
   },
@@ -1092,6 +1136,7 @@ local tests = {
     name = "terraform",
     path = "main.tf",
     ft = "terraform",
+    treesitter = true,
     root_files = { ".terraform" },
     lsp = {
       candidates = {
@@ -1149,6 +1194,7 @@ local tests = {
     name = "go",
     path = "main.go",
     ft = "go",
+    treesitter = true,
     root_files = { "go.mod" },
     lsp = {
       candidates = {
@@ -1252,6 +1298,7 @@ local tests = {
     name = "dockerfile",
     path = "Dockerfile",
     ft = "dockerfile",
+    treesitter = true,
     lsp = {
       candidates = {
         { servers = { "dockerls" }, binaries = { "docker-langserver" } },

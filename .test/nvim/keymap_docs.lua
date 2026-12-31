@@ -133,3 +133,5 @@ end
 
 io.write(table.concat(lines, "\n"))
 io.write("\n")
+-- The caller ends with +cquit, so only an error before this line gets there.
+vim.cmd("qa")
