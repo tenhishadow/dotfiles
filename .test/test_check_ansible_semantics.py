@@ -1,5 +1,7 @@
 """Regression tests for repository-specific Ansible semantics."""
 
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -63,9 +65,14 @@ def test_names_need_a_domain_a_verb_and_an_object(
     assert len(problems) == (not accepted), problems
 
 
-def test_handler_names_stored_in_defaults_must_exist(tmp_path: Path):
+def test_cli_checks_notifications_in_tasks_and_defaults(
+    tmp_path, repo_root, run_command
+):
+    script = tmp_path / ".test/check_ansible_semantics.py"
+    script.parent.mkdir()
+    shutil.copyfile(repo_root / ".test/check_ansible_semantics.py", script)
     role = tmp_path / "roles/alpha"
-    for directory in ("defaults", "handlers"):
+    for directory in ("defaults", "handlers", "tasks"):
         (role / directory).mkdir(parents=True)
     defaults = role / "defaults/main.yml"
     defaults.write_text(
@@ -78,9 +85,18 @@ def test_handler_names_stored_in_defaults_must_exist(tmp_path: Path):
     (role / "handlers/main.yml").write_text(
         "- name: Service | Restart service\n", encoding="utf-8"
     )
-    assert check_ansible_semantics.check_notify(tmp_path, [defaults]) == [
-        "roles/alpha/defaults/main.yml: notify "
-        "'Service | Restart renamed service' has no matching handler name"
+    (role / "tasks/main.yml").write_text(
+        "- name: Service | Render file\n"
+        "  ansible.builtin.debug: {}\n  notify: Missing\n",
+        encoding="utf-8",
+    )
+    result = run_command([sys.executable, script])
+    assert result.returncode == 1
+    assert result.stdout.splitlines()[1:] == [
+        "  roles/alpha/tasks/main.yml: notify "
+        "'Missing' has no matching handler name",
+        "  roles/alpha/defaults/main.yml: notify "
+        "'Service | Restart renamed service' has no matching handler name",
     ]
 
 

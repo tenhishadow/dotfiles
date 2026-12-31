@@ -155,6 +155,25 @@ jobs:
         run: |
           uv run ansible-playbook playbook_install.yml -e "dotfiles_home=${RUNNER_TEMP}/home" -e ansible_become_exe=/nonexistent > "${RUNNER_TEMP}/dotfiles.json" || status=$?
           uv run python .test/assert_ansible_convergence.py "${RUNNER_TEMP}/dotfiles.json"
+          # Reuse the JSON callback. A second stdout callback would corrupt it.
+          uv run python - "${RUNNER_TEMP}/dotfiles.json" <<'PY'
+          import json
+          import sys
+          from datetime import datetime
+          from pathlib import Path
+
+          timings = []
+          for play in json.loads(Path(sys.argv[1]).read_text())["plays"]:
+              for step in play["tasks"]:
+                  task = step["task"]
+                  duration = task.get("duration", {})
+                  if "end" in duration:
+                      end = datetime.fromisoformat(duration["end"])
+                      elapsed = end - datetime.fromisoformat(duration["start"])
+                      timings.append((elapsed.total_seconds(), task["name"]))
+          for seconds, name in sorted(timings, reverse=True)[:3]:
+              print(f"Second pass: {seconds:.2f}s {name}")
+          PY
           exit "${status:-0}"
 
       # The static job runs the same tests with the Ubuntu versions.
