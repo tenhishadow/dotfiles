@@ -25,6 +25,15 @@ security, language, and execution-scope rules.
 - Skills under `dotfiles/.agents/skills/` are managed user-level payloads for
   other repositories. Repository workflows belong in root `.agents/skills/`.
 
+## Privacy Opt-Outs
+
+- Match environment defaults in `.bashrc` and `.config/environment.d/99-dotfiles.conf`.
+  Use `${NAME-default}` for switches where an empty value must stay empty.
+  Update the independent tables in `.test/test_privacy_environment.py`.
+- Test file settings in `.test/test_privacy_payloads.py`. Name the controls in
+  [privacy surfaces](../docs/privacy-policy-surfaces.md) and update the
+  [package review](../docs/privacy-package-review.md) where applicable.
+
 ## Owner Decisions
 
 - `dotfiles/.ssh/config` contains explicitly chosen owner policy. Preserve its

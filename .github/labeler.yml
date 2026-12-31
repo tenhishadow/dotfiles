@@ -109,7 +109,14 @@ security:
   - changed-files:
       - any-glob-to-any-file:
           - ".github/CODEOWNERS"
-          - "dotfiles/.codex/hooks/**/*"
+          - ".test/test_privacy_*.py"
+          - ".test/test_agent_tooling.py"
+          - ".test/check_codex_packages.py"
+          - "docs/privacy-*.md"
+          - "dotfiles/.bashrc"
+          - "dotfiles/.codex/**/*"
+          - "dotfiles/.local/bin/codex*"
+          - "dotfiles/.config/kitty/kitty.conf"
           - "dotfiles/.config/environment.d/**/*"
           - "dotfiles/.config/httpie/**/*"
           - "dotfiles/.config/k9s/**/*"

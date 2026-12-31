@@ -35,5 +35,7 @@ The root `AGENTS.md` owns role naming, security, and execution-scope rules.
   Set the optional link flag `enabled` to a boolean for platform exceptions.
 - Use copy-once baselines for application-rewritten configurations so the
   application cannot write runtime state through a repository symlink.
+  Keep the shared Git configuration linked. Write personal settings to the
+  local include described in [privacy surfaces](../docs/privacy-policy-surfaces.md).
 - Do not add generated XDG desktop state such as `user-dirs.dirs` to
   `dotfiles_mapping`; `xdg-user-dirs-update` owns that local file.
