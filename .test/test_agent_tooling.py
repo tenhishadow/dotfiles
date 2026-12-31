@@ -21,6 +21,16 @@ FALLBACK_RUNTIMES = (
     "/usr/bin/codex",
     "/opt/homebrew/bin/codex",
 )
+# The servers each profile turns on. It must turn the others off by name: a
+# profile inherits whatever it leaves out.
+PROFILE_SERVERS = {
+    "deep-review": {"context7", "openaiDeveloperDocs"},
+    "explorer": {"context7", "openaiDeveloperDocs"},
+    "github-write": set(),
+    "live-readonly": {"grafana"},
+    "ui": {"playwright"},
+    "validator": set(),
+}
 
 
 @pytest.mark.parametrize("suffix", ["toml", "json"])
@@ -31,6 +41,54 @@ def test_managed_configs_parse_to_mappings(repo_root: Path, suffix):
         data = path.read_text(encoding="utf-8")
         parsed = tomllib.loads(data) if suffix == "toml" else json.loads(data)
         assert isinstance(parsed, dict), path.name
+
+
+def test_profiles_enable_only_their_own_servers(repo_root: Path):
+    def servers(path):
+        return tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
+
+    directory = repo_root / "dotfiles/.codex"
+    known = servers(directory / "config.example.toml").keys()
+    profiles = {
+        path.name.removesuffix(".config.toml"): servers(path)
+        for path in directory.glob("*.config.toml")
+    }
+    assert {
+        name: {server for server, config in own.items() if config["enabled"]}
+        for name, own in profiles.items()
+    } == PROFILE_SERVERS
+    assert all(own.keys() == known for own in profiles.values())
+
+
+def test_codex_files_stay_private_under_a_permissive_umask(
+    repo_root: Path, tmp_path: Path, run_command, write_script
+):
+    binary = tmp_path / ".local/share/codex-cli/locked/node_modules/.bin/codex"
+    write_script(binary, "#!/bin/sh\numask\n")
+    launcher = repo_root / "dotfiles/.local/bin/codex"
+    result = run_command(
+        ["sh", "-c", 'umask 022; exec "$0"', launcher],
+        env={"HOME": str(tmp_path)},
+        check=True,
+        timeout=5,
+    )
+    assert result.stdout == "0077\n"
+
+
+@pytest.mark.parametrize(
+    "launcher", ["codex-context7-mcp", "codex-playwright-mcp"]
+)
+def test_mcp_launcher_without_a_runtime_points_to_the_install_task(
+    repo_root: Path, tmp_path: Path, run_command, launcher
+):
+    result = run_command(
+        [repo_root / "dotfiles/.local/bin" / launcher],
+        env={"HOME": str(tmp_path)},
+        timeout=5,
+    )
+    assert result.returncode == 127
+    assert result.stdout == ""
+    assert "go-task codex:mcp:install" in result.stderr
 
 
 def test_launcher_and_bootstrap_disable_optional_reporting(

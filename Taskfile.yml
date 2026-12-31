@@ -29,6 +29,7 @@ vars:
     NVIM_TS_INSTALL={{default "auto" .NVIM_TS_INSTALL | shellQuote}}
     NVIM_TS_TIMEOUT_MS=120000
   SUPERLINTER_IMAGE_TAG: "slim-v9.0.0"
+  CODEX_MCP_PACKAGES: "codex-mcp/context7 codex-mcp/playwright"
 
 tasks:
   deps-os:
@@ -114,12 +115,18 @@ tasks:
       }
   deps-codex:
     desc: Check that installed Codex and MCP packages match the linked manifests.
+    # npm ls ignores the lock file, so an older indirect package needs the
+    # comparison with node_modules/.package-lock.json, which npm ci writes.
     preconditions:
       - sh: >-
-          for package in codex-cli/locked codex-mcp/context7 codex-mcp/playwright; do
+          for package in codex-cli/locked {{.CODEX_MCP_PACKAGES}}; do
           directory="$HOME/.local/share/${package}";
           if [ -d "${directory}/node_modules" ]; then
-          npm ls --logs-max=0 --no-update-notifier --prefix "${directory}" || exit 1;
+          npm ls --all --logs-max=0 --no-update-notifier --prefix "${directory}" &&
+          python3 -c 'import json, sys; lock, installed = (json.load(open(sys.argv[1] + name))["packages"]
+          for name in ("/package-lock.json", "/node_modules/.package-lock.json"));
+          sys.exit(any(lock.get(path, {}).get("version") != package["version"]
+          for path, package in installed.items()))' "${directory}" || exit 1;
           fi;
           done >/dev/null 2>&1
         msg: Installed Codex or MCP packages differ from the linked manifests; run go-task codex:install.
@@ -397,12 +404,10 @@ tasks:
   codex:mcp:install:
     desc: Install the exact lockfile-resolved MCP packages without lifecycle scripts.
     cmds:
-      - >-
-        npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "$HOME/.local/share/codex-mcp/context7"
-      - >-
-        npm ci --ignore-scripts --no-audit --no-fund
-        --prefix "$HOME/.local/share/codex-mcp/playwright"
+      - for: { var: CODEX_MCP_PACKAGES }
+        cmd: >-
+          npm ci --ignore-scripts --no-audit --no-fund
+          --prefix "$HOME/.local/share/{{.ITEM}}"
   dotfiles:plan:
     desc: Report user-level paths and legacy cron entries to change, conflicts first; -- --strict fails on a conflict.
     deps: [deps-python]

@@ -338,6 +338,9 @@ def test_unsupported_node_is_reported_before_long_checks(
     (task_repo / "bin/stylua").write_text("#!/bin/sh\nexit 1\n")
     report = run_task("doctor").stdout
     assert re.search(f"\nRepository Validation: stylua, {message}", report)
+    # Doctor names these checks itself, so a rename has to reach it.
+    for check in ("deps-os", "deps-os-system", "deps-codex"):
+        assert f"{check}: passed" in report.splitlines()
 
 
 def test_codex_install_targets_the_linked_lockfiles(
@@ -367,23 +370,53 @@ def test_codex_install_targets_the_linked_lockfiles(
 
 @pytest.mark.skipif(not shutil.which("npm"), reason="npm compares versions")
 @pytest.mark.parametrize(
-    ("installed", "current"), [(None, True), ("1.2.3", True), ("1.2.0", False)]
+    ("package", "installed", "current"),
+    [
+        ("codex-mcp/context7", None, True),
+        ("codex-mcp/context7", ("1.2.3", "2.0.1"), True),
+        ("codex-mcp/context7", ("1.2.0", "2.0.1"), False),
+        ("codex-mcp/context7", ("1.2.3", None), False),
+        ("codex-mcp/context7", ("1.2.3", "2.0.0"), False),
+        ("codex-mcp/playwright", ("1.2.0", "2.0.1"), False),
+        ("codex-cli/locked", ("1.2.0", "2.0.1"), False),
+    ],
 )
-def test_codex_packages_older_than_the_manifest_are_reported(
-    task_repo, run_task, installed, current
+def test_codex_packages_must_be_complete_and_match_the_lock(
+    task_repo, run_task, package, installed, current
 ):
     for tool in ("node", "npm"):  # The contract depends on real npm.
         (task_repo / "bin" / tool).unlink(missing_ok=True)
-    package = task_repo / "home with spaces/.local/share/codex-mcp/context7"
-    package.mkdir(parents=True)
-    manifest = {"dependencies": {"example": "1.2.3"}}
-    (package / "package.json").write_text(json.dumps(manifest))
-    if installed:
-        dependency = package / "node_modules/example"
-        dependency.mkdir(parents=True)
-        (dependency / "package.json").write_text(
-            json.dumps({"name": "example", "version": installed})
+
+    def write(path, versions, root):
+        packages = root | {
+            "node_modules/direct": {
+                "version": versions[0],
+                "dependencies": {"indirect": "^2.0.0"},
+                "optionalDependencies": {"platform-only": "1.0.0"},
+            },
+            "node_modules/indirect": {"version": versions[1] or "2.0.1"},
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"lockfileVersion": 3, "packages": packages})
         )
+        return packages
+
+    directory = task_repo / "home with spaces/.local/share" / package
+    manifest = {"dependencies": {"direct": "1.2.3"}}
+    write(directory / "package-lock.json", ("1.2.3", "2.0.1"), {"": manifest})
+    (directory / "package.json").write_text(json.dumps(manifest))
+    if installed:
+        for path, content in write(
+            directory / "node_modules/.package-lock.json", installed, {}
+        ).items():
+            # Removing a package leaves npm's hidden lock intact.
+            if path == "node_modules/indirect" and not installed[1]:
+                continue
+            (directory / path).mkdir()
+            (directory / path / "package.json").write_text(
+                json.dumps({"name": Path(path).name} | content)
+            )
     completed = run_task("deps-codex")
     assert (completed.returncode == 0) is current, completed.stderr
     assert ("run go-task codex:install" in completed.stderr) is not current
