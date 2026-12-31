@@ -42,6 +42,7 @@ def _task_repo(tmp_path, repo_root, monkeypatch, write_script):
     for path in (
         "Taskfile.yml",
         ".test/workstation_report.py",
+        ".test/check_codex_packages.py",
         ".github/scripts/report_actions.py",
     ):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -812,9 +813,11 @@ def test_pinact_rejects_missing_credentials_before_running(
     assert not (task_repo / "calls.jsonl").exists()
 
 
-@pytest.mark.parametrize("callback_error", [False, True])
-def test_neovim_smoke_rejects_uncaught_callbacks(
-    task_repo, run_task, callback_error
+@pytest.mark.parametrize(
+    ("callback_error", "exit_code"), [(False, 0), (True, 0), (False, 1)]
+)
+def test_neovim_smoke_rejects_uncaught_callbacks_and_editor_failures(
+    task_repo, run_task, callback_error, exit_code
 ):
     _nvim_config(task_repo)
     (task_repo / "bin/grep").unlink()
@@ -826,6 +829,7 @@ if any("smoke.lua" in arg for arg in sys.argv):
     if {callback_error}:
         print({error!r}, file=sys.stderr)
     print("Smoke OK")
+    sys.exit({exit_code})
 """,
         encoding="utf-8",
     )
@@ -833,7 +837,7 @@ if any("smoke.lua" in arg for arg in sys.argv):
     output = result.stdout + result.stderr
     assert "Smoke OK" in output
     assert (error in output) == callback_error
-    assert (result.returncode != 0) == callback_error
+    assert (result.returncode != 0) == (callback_error or exit_code != 0)
     assert not list((task_repo / "scratch").iterdir())
 
 
@@ -901,4 +905,40 @@ sys.exit("fixture CLI failure")
     result = run_task("deps-report:github-actions")
     assert result.returncode != 0
     assert "fixture CLI failure" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "line", ["", "not JSON", '{"msg":"packageFiles with updates"}']
+)
+def test_actions_report_identifies_invalid_log_entries(
+    task_repo, run_task, line
+):
+    (task_repo / "renovate.json").write_text("{}")
+    (task_repo / "bin/npx").write_text(
+        RECORDER + '\nPath(os.environ["RENOVATE_LOG_FILE"]).write_text('
+        f"{line!r} + '\\n')\n"
+    )
+    result = run_task("deps-report:github-actions")
+    assert result.returncode != 0
+    assert "Invalid Renovate log entry at line 1" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "lock", [None, {"packages": {}}, {"packages": {"node_modules/tool": {}}}]
+)
+def test_runtime_check_explains_unusable_install_metadata(
+    task_repo, run_task, lock
+):
+    directory = task_repo / "home with spaces/.local/share/codex-cli/locked"
+    modules = directory / "node_modules"
+    modules.mkdir(parents=True)
+    (directory / "package-lock.json").write_text('{"packages": {}}')
+    if lock is not None:
+        (modules / ".package-lock.json").write_text(json.dumps(lock))
+    result = run_task("deps-codex")
+    assert result.returncode != 0
+    assert "node_modules/.package-lock.json" in result.stderr
+    assert "run go-task codex:install" in result.stderr
     assert "Traceback" not in result.stderr
