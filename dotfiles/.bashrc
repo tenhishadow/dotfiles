@@ -51,8 +51,10 @@ HISTCONTROL="ignoreboth"
 HISTSIZE="30000"
 HISTFILESIZE=${HISTSIZE}
 HISTTIMEFORMAT="%h %d %H:%M:%S >  "
-# Ensure synchronization between shells by appending history after each command
-[[ ${PROMPT_COMMAND[*]} == *"history -a"* ]] || PROMPT_COMMAND="history -a;$PROMPT_COMMAND"
+# Ensure synchronization between shells by appending history after each command.
+# It comes last because it resets $?, which an inherited prompt hook reads.
+[[ ${PROMPT_COMMAND[*]} == *"history -a"* ]] ||
+  PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}history -a"
 ### append to the history file, don't overwrite it
 shopt -s histappend
 ### check the window size after each command and, if necessary, update the values of LINES and COLUMNS.

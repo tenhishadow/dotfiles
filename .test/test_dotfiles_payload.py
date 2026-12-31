@@ -6,6 +6,38 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
+
+# Tracked below dotfiles/ on purpose without a destination in the home.
+UNMAPPED_PAYLOADS = {
+    ".ansible-lint.yml",
+    ".codex/config.example.toml",
+    ".config/nvim/AGENTS.md",
+    "AGENTS.md",
+}
+
+
+def test_every_payload_has_a_destination_or_a_reason(git, repo_root):
+    inventory = yaml.safe_load(
+        (repo_root / "inventory/host_vars/this_host/dotfiles.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    mapped = {
+        Path(item["payload"])
+        for key in ("dotfiles_mapping", "dotfiles_baseline_files")
+        for item in inventory[key]
+    }
+    tracked = {
+        Path(path).relative_to("dotfiles")
+        for path in git(repo_root, "ls-files", "dotfiles").splitlines()
+    }
+    unmapped = {
+        path.as_posix()
+        for path in tracked
+        if mapped.isdisjoint([path, *path.parents])
+    }
+    assert unmapped == UNMAPPED_PAYLOADS
 
 
 def test_neovim_terraform_runtime_state_is_repository_ignored(git, repo_root):
@@ -88,6 +120,20 @@ def test_completion_generators_are_lazy_and_work_on_first_use(
     assert trace.read_text().splitlines() == ["generator", "completion"]
 
 
+@pytest.mark.parametrize(("mode", "loaded"), [(0o600, "no"), (0o700, "yes")])
+def test_host_local_shell_settings_need_the_execute_bit(
+    minimal_shell, tmp_path, mode, loaded
+):
+    settings = tmp_path / ".bashrc.d/.env"
+    settings.parent.mkdir()
+    settings.write_text("HOST_LOCAL=yes\n", encoding="utf-8")
+    settings.chmod(mode)
+
+    result = minimal_shell('echo "${HOST_LOCAL-no}"')
+
+    assert result.stdout.strip() == loaded
+
+
 def test_dumb_terminal_does_not_receive_less_color_sequences(minimal_shell):
     result = minimal_shell(
         'echo "$LESS"; echo "${LESS_TERMCAP_md-unset}"', TERM="dumb"
@@ -156,6 +202,17 @@ def test_nested_shell_defines_the_hooks_that_it_inherits_by_name(
         PROMPT_COMMAND=";".join(hooks.values()),
     )
     assert result.stdout.splitlines() == ["function", "function"]
+
+
+def test_prompt_hook_beside_the_history_hook_sees_the_exit_status(
+    minimal_shell, minimal_path, write_script
+):
+    write_script(
+        minimal_path / "starship",
+        """#!/bin/sh\necho 'starship_precmd() { echo "status=$?"; }'\n""",
+    )
+    result = minimal_shell("(exit 3)", PROMPT_COMMAND="starship_precmd")
+    assert result.stdout.splitlines()[-1] == "status=3"
 
 
 @pytest.mark.parametrize(
@@ -230,6 +287,22 @@ def test_git_filters_fall_back_without_delta(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout == ("delta text\n" if delta else "text\n")
+
+
+def test_git_aliases_do_not_hide_behind_git_commands(run_command, repo_root):
+    """Git ignores an alias that has the name of one of its commands."""
+    config = repo_root / "dotfiles/.gitconfig"
+    aliases = run_command(
+        [
+            *("git", "config", "--file", config),
+            *("--name-only", "--get-regexp", r"^alias\."),
+        ],
+        check=True,
+    ).stdout.split()
+    commands = run_command(["git", "--list-cmds=main"], check=True).stdout
+    names = {alias.removeprefix("alias.") for alias in aliases}
+    assert names
+    assert names.isdisjoint(commands.split())
 
 
 @pytest.mark.parametrize(

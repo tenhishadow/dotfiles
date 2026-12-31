@@ -25,9 +25,49 @@ NOT_PRIVACY = frozenset({"SSH_AUTH_SOCK"})
 # act on any non-empty value, such as Claude Code for DISABLE_TELEMETRY, are
 # opted back in for one shell that way.
 PRESENCE_EXPORT = re.compile(r'^export (\w+)="\$\{\1-[^}]*\}"$', re.MULTILINE)
-PRESENCE_VARIABLES = tuple(
-    PRESENCE_EXPORT.findall(BASHRC.read_text(encoding="utf-8"))
-)
+# The reviewed opt-outs and the ones among them that use the presence form.
+# Keep both by hand: the payload files only prove that they agree.
+EXPECTED_OPT_OUTS = {
+    "DO_NOT_TRACK": "1",
+    "GEMINI_TELEMETRY_ENABLED": "false",
+    "GEMINI_TELEMETRY_TRACES_ENABLED": "false",
+    "GEMINI_TELEMETRY_LOG_PROMPTS": "false",
+    "GEMINI_TELEMETRY_USE_COLLECTOR": "false",
+    "YARN_ENABLE_TELEMETRY": "false",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "DISABLE_FEEDBACK_COMMAND": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "GH_TELEMETRY": "false",
+    "GH_NO_UPDATE_NOTIFIER": "1",
+    "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1",
+    "GITEA_CLI_NO_UPDATE_NOTIFIER": "1",
+    "TRIVY_DISABLE_TELEMETRY": "true",
+    "TRIVY_SKIP_VERSION_CHECK": "true",
+    "SYFT_CHECK_FOR_APP_UPDATE": "false",
+    "SOPS_DISABLE_VERSION_CHECK": "true",
+    "CHECKPOINT_DISABLE": "1",
+    "KREW_NO_UPGRADE_CHECK": "1",
+    "ANSIBLE_LINT_SKIP_SCHEMA_UPDATE": "1",
+    "TFLINT_DISABLE_VERSION_CHECK": "1",
+    "ARDUINO_UPDATER_ENABLE_NOTIFICATION": "false",
+    "TOMBI_OFFLINE": "true",
+}
+EXPECTED_PRESENCE = {
+    "DISABLE_TELEMETRY",
+    "DISABLE_ERROR_REPORTING",
+    "DISABLE_FEEDBACK_COMMAND",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL",
+    "DISABLE_AUTOUPDATER",
+    "GH_NO_UPDATE_NOTIFIER",
+    "GH_NO_EXTENSION_UPDATE_NOTIFIER",
+    "GITEA_CLI_NO_UPDATE_NOTIFIER",
+    "CHECKPOINT_DISABLE",
+    "KREW_NO_UPGRADE_CHECK",
+}
 # Values that the consuming tool parses strictly; anything else leaves the
 # check on or, for tombi, makes every run fail.
 STRICT_VALUES = {
@@ -98,13 +138,16 @@ def _shell_environment(tmp_path, run_command):
     return read
 
 
+def test_environment_d_delivers_the_reviewed_opt_outs(environment_d):
+    assert environment_d == EXPECTED_OPT_OUTS
+
+
 @pytest.mark.parametrize(
     "login", [False, True], ids=["non-interactive", "login"]
 )
 def test_shell_gets_every_environment_d_opt_out(
     shell_environment, environment_d, login
 ):
-    assert environment_d, "environment.d declares no privacy opt-outs"
     _assert_exports(environment_d, shell_environment(login=login))
 
 
@@ -146,13 +189,12 @@ def test_systemd_generator_exports_the_environment_d_values(
     _assert_exports(expected, generated)
 
 
-def test_presence_defaults_include_the_claude_code_opt_outs():
-    assert {"DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"} <= set(
-        PRESENCE_VARIABLES
-    )
+def test_exactly_the_reviewed_variables_use_the_presence_form():
+    exports = PRESENCE_EXPORT.findall(BASHRC.read_text(encoding="utf-8"))
+    assert sorted(exports) == sorted(EXPECTED_PRESENCE)
 
 
-@pytest.mark.parametrize("name", PRESENCE_VARIABLES)
+@pytest.mark.parametrize("name", sorted(EXPECTED_PRESENCE))
 def test_empty_presence_variable_stays_an_opt_in(shell_environment, name: str):
     sourced = shell_environment(**{name: ""})
     assert sourced.get(name) == "", f"{name} was overwritten"
