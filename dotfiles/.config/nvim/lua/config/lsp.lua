@@ -119,6 +119,15 @@ local function merge_tables(dst, src)
   return dst
 end
 
+-- Helm starts its own YAML server. Keep catalog and CRD behavior identical.
+local function yaml_settings(options)
+  options.schemaStore = { enable = false, url = "" }
+  options.kubernetesCRDStore = { enable = true }
+  options.completion = true
+  options.hover = true
+  return options
+end
+
 local function add_schema_settings(configs)
   local ok_schemastore, schemastore = pcall(require, "schemastore")
 
@@ -162,24 +171,15 @@ local function add_schema_settings(configs)
 
     configs.yamlls.filetypes = vim.list_extend({ "yaml" }, languages.yaml_filetypes)
     configs.yamlls.settings = {
-      yaml = {
-        completion = true,
-        hover = true,
+      yaml = yaml_settings({
         keyOrdering = false,
         format = { enable = true },
         disableDefaultProperties = true,
         maxItemsComputed = 5000,
         validate = true,
         disableSchemaDetection = {},
-        schemaStore = {
-          enable = false,
-          url = "",
-        },
-        kubernetesCRDStore = {
-          enable = true,
-        },
         schemas = schemas,
-      },
+      }),
     }
   end
 
@@ -279,13 +279,9 @@ local function build_server_configs(capabilities)
           path = yamlls_cmd or "yaml-language-server",
           diagnosticsLimit = 50,
           showDiagnosticsDirectly = false,
-          config = {
-            schemas = {
-              kubernetes = "templates/**",
-            },
-            completion = true,
-            hover = true,
-          },
+          config = yaml_settings({
+            schemas = { kubernetes = "templates/**" },
+          }),
         },
       },
     }

@@ -252,7 +252,8 @@ public sources. Select another env file for a one-off run with
 - [`docs/architecture.md`](docs/architecture.md): layers, environments, and safety boundaries
 - [`docs/adoption.md`](docs/adoption.md): first-use, forking, and [2.x upgrade](docs/adoption.md#upgrading-from-2x) guidance
 - [`docs/security-notes.md`](docs/security-notes.md): personal-baseline security caveats
-- [`docs/privacy-policy-surfaces.md`](docs/privacy-policy-surfaces.md): managed privacy and AI-client surfaces
+- [`docs/privacy-policy-surfaces.md`](docs/privacy-policy-surfaces.md) describes managed privacy and AI-client surfaces.
+- [`docs/privacy-package-review.md`](docs/privacy-package-review.md) lists package network behavior, controls and evidence.
 - [`docs/migration-from-ans-workstation.md`](docs/migration-from-ans-workstation.md): former repository location map
 - [`roles/dotfiles/README.md`](roles/dotfiles/README.md): user role contract
 - [`roles/system/README.md`](roles/system/README.md): system variables, paths, validation, and rollback

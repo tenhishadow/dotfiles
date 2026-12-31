@@ -970,6 +970,15 @@ run_save_behavior_checks()
 run_markdown_scope_test()
 run_yaml_schema_checks()
 
+local helm_lsp = {
+  candidates = {
+    { servers = { "helm_ls" }, binaries = { "helm_ls", "helm-ls" } },
+  },
+  config = {
+    { path = { "settings", "helm-ls", "yamlls", "config", "schemaStore", "enable" }, value = false },
+  },
+}
+
 local tests = {
   {
     name = "lua",
@@ -1076,11 +1085,7 @@ local tests = {
     path = "templates/deployment.yaml",
     ft = "helm",
     root_files = { "Chart.yaml", "values.yaml" },
-    lsp = {
-      candidates = {
-        { servers = { "helm_ls" }, binaries = { "helm_ls", "helm-ls" } },
-      },
-    },
+    lsp = helm_lsp,
   },
   {
     name = "helm",
@@ -1088,11 +1093,7 @@ local tests = {
     ft = "yaml.helm-values",
     root_files = { "Chart.yaml" },
     treesitter = { ft = "yaml" },
-    lsp = {
-      candidates = {
-        { servers = { "helm_ls" }, binaries = { "helm_ls", "helm-ls" } },
-      },
-    },
+    lsp = helm_lsp,
   },
   {
     name = "ansible",

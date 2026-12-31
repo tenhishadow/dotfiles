@@ -19,6 +19,9 @@ The root and parent `AGENTS.md` files own shared role and validation rules.
 - Keep AUR helper build dependency variables separate from
   `archlinux-packages.yml`, and ensure related tasks use tag `aur`.
 - Keep commented AUR notes as comments only.
+- Update the [package review](../../../docs/privacy-package-review.md) for
+  every manifest addition or removal. Record the version, control, remaining
+  network behavior and only the evidence codes the review supports.
 - Preserve existing package categories unless a regrouping is explicitly
   requested.
 - Preserve custom fold markers and keep them balanced.

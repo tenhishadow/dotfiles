@@ -3,7 +3,7 @@
   ansible.builtin.debug:
     msg:
       - "Application restart required for policy changes to take effect."
-      - "Check Chromium policy pages at brave://policy and brave://management."
+      - "Check Brave at brave://policy and Chromium at chrome://policy."
       - "Check Firefox policy status at about:policies."
       - "Check Thunderbird policy status in Troubleshooting Information."
       - "Check VS Code managed settings for lock icons or use Show Window Log."

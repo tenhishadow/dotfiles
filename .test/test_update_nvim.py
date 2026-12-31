@@ -149,3 +149,31 @@ require("lazy.manage.lock").update = function() end
     assert message in output
     assert marker.exists() is did_update
     assert ("published" in lock.read_text()) is (expected_status == 0)
+
+
+def test_helm_and_direct_yaml_clients_disable_the_schema_catalog(
+    repo_root, tmp_path, run_command, write_script
+):
+    """Inspect registered options even when Helm LS is absent in CI."""
+    for name in ("helm-ls", "yaml-language-server"):
+        write_script(tmp_path / name, "#!/bin/sh\nexit 1\n")
+    script = tmp_path / "settings.lua"
+    script.write_text(
+        """
+vim.opt.rtp:prepend("dotfiles/.config/nvim")
+require("config.lsp").setup()
+local helm = vim.lsp.config.helm_ls.settings["helm-ls"].yamlls
+assert(helm.enabled)
+for _, yaml in ipairs({ vim.lsp.config.yamlls.settings.yaml, helm.config }) do
+  assert(yaml.schemaStore.enable == false and yaml.schemaStore.url == "")
+  assert(yaml.kubernetesCRDStore.enable == true)
+end
+""",
+        encoding="utf-8",
+    )
+    result = run_command(
+        [NVIM, "--headless", "--clean", "-u", "NONE", "-l", script],
+        cwd=repo_root,
+        env={"PATH": str(tmp_path), "HOME": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr

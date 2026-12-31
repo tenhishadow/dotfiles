@@ -11,7 +11,7 @@
 # non-interactive shells such as `bash -lc` get them too, and they match
 # ~/.config/environment.d/99-dotfiles.conf, which covers the graphical session.
 # Variables that act on any non-empty value use ${VAR-default}: only an unset
-# variable gets the default, and an empty value opts back in.
+# variable gets the default. Other opt-outs such as DO_NOT_TRACK still apply.
 export DO_NOT_TRACK="${DO_NOT_TRACK:-1}"
 export GEMINI_TELEMETRY_ENABLED="${GEMINI_TELEMETRY_ENABLED:-false}"
 export GEMINI_TELEMETRY_TRACES_ENABLED="${GEMINI_TELEMETRY_TRACES_ENABLED:-false}"

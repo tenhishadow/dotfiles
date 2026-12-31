@@ -217,6 +217,18 @@ assert json.loads(extensions) == {"*": False, "example.probe": True}
 PY
 }
 
+check_system_check_mode() {
+  local before
+  local -a system_state=(find /etc -printf '%p %y %m %s %T@ %l\n')
+
+  before="$("${system_state[@]}" | sort)"
+  CI=false go-task system:check
+  if [[ "$("${system_state[@]}" | sort)" != "${before}" ]]; then
+    printf '%s\n' 'The system dry run changed /etc.' >&2
+    exit 1
+  fi
+}
+
 check_policy_check_mode() {
   local before
   local -a policy_state=(
@@ -367,9 +379,12 @@ prepare_dotfiles_cleanup_contract() {
 }
 
 prepare_dotfiles_baseline_contract() {
-  local htop_target
+  local htop_target path
 
-  mkdir -p /root/.config/htop /root/.mplayer
+  mkdir -p /root/.config/htop /root/.mplayer /root/.config/pip
+  for path in .npmrc .yarnrc .config/pip/pip.conf; do
+    ln -s "${PWD}/dotfiles/${path}" "/root/${path}"
+  done
   htop_target="$(realpath --relative-to=/root/.config/htop "${PWD}/dotfiles/.config/htop/htoprc")"
   ln -s "${htop_target}" /root/.config/htop/htoprc
   ln -s "${PWD}/dotfiles/.mplayer/config" /root/.mplayer/config
@@ -407,6 +422,7 @@ predicted = {
     if item.get("changed")
 }
 expected = {"/root/.config/htop/htoprc", "/root/.mplayer/config", "/root/.config/kxkbrc"}
+expected.update({"/root/.npmrc", "/root/.yarnrc", "/root/.config/pip/pip.conf"})
 if missing := expected - predicted:
     sys.exit(f"Check mode did not predict seeding {sorted(missing)}")
 PY
@@ -421,13 +437,17 @@ PY
 }
 
 mutate_dotfiles_baseline() {
+  cmp dotfiles/.npmrc /root/.npmrc
+  npm config set fund=true --location=user --offline
+  grep -Fqx 'fund=false' dotfiles/.npmrc
   cmp dotfiles/.config/kxkbrc /root/.config/kxkbrc
   printf '%s\n' '# local layout' >>/root/.config/kxkbrc
   printf '%s\n' '# container-local-baseline-marker' >>/root/.config/htop/htoprc
 }
 
 verify_dotfiles_baseline_preserved() {
-  if ! grep -Fqx '# container-local-baseline-marker' /root/.config/htop/htoprc \
+  if ! grep -Fqx 'fund=true' /root/.npmrc \
+    || ! grep -Fqx '# container-local-baseline-marker' /root/.config/htop/htoprc \
     || ! grep -Fqx '# local layout' /root/.config/kxkbrc \
     || ! grep -Fqx '# local defaults' /root/.config/mimeapps.list; then
     printf '%s\n' 'Dotfiles convergence overwrote a local baseline change.' >&2
@@ -451,6 +471,7 @@ fi
 prepare_python_environment
 uv run ansible-playbook .test/system/packages.yml
 check_system_tag_contract
+check_system_check_mode
 install_time_contract_package
 prepare_dotfiles_cleanup_contract
 prepare_dotfiles_baseline_contract
@@ -480,6 +501,7 @@ check_restore_migration
 
 printf '%s\n' 'Verifying observable post-install state...'
 uv run ansible-playbook .test/system/verify.yml
+[[ "$(go-task browser-policies:report)" == *"${chromium_dir}/managed/${chromium_policy}.1.2@3~"* ]]
 
 mutate_dotfiles_baseline
 run_convergence_check \

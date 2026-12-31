@@ -7,7 +7,7 @@
       - "{{ ansible_playbook_python }}"
       - -c
       - |
-        import json, os, pwd, stat, sys
+        import filecmp, json, os, pwd, stat, sys
 
         def owner(uid):
             try:
@@ -15,8 +15,9 @@
             except KeyError:
                 return ""
 
+        directories, files, baselines = json.load(sys.stdin)
         found = {}
-        for follow, paths in zip((True, False), json.load(sys.stdin)):
+        for follow, paths in ((True, directories), (False, files)):
             for path in paths:
                 info = os.stat(path, follow_symlinks=follow)
                 found[path] = {
@@ -27,13 +28,27 @@
                     "xusr": bool(info.st_mode & stat.S_IXUSR),
                     "lnk_target": os.readlink(path) if stat.S_ISLNK(info.st_mode) else "",
                 }
+        # Only the read-only plan compares local files. Never report their contents.
+        for item in baselines:
+            path = item["dest"]
+            if path not in found or found[path]["lnk_target"]:
+                continue
+            try:
+                source = os.path.join(sys.argv[1], item["payload"])
+                if not filecmp.cmp(path, source, shallow=False):
+                    found[path]["detail"] = "file, differs from payload"
+            except OSError:
+                found[path]["detail"] = "file, comparison unavailable"
         json.dump(found, sys.stdout)
+      - "{{ dotfiles_location }}"
+    expand_argument_vars: false
     stdin: >-
       {{
         [
           dotfiles_plan_directories | select('directory') | list,
           dotfiles_baseline_files | map(attribute='dest') | select('file') | list
-          + dotfiles_links | map(attribute='dest') | select('link') | list
+          + dotfiles_links | map(attribute='dest') | select('link') | list,
+          dotfiles_baseline_files if dotfiles_plan_path is defined else []
         ] | to_json
       }}
   register: dotfiles_inspection
@@ -100,7 +115,9 @@
                     'backup': backup,
                     'hidden': hidden or action in ['adopt', 'remove'],
                     'found': 'link to ' ~ target
-                      if state in ['own', 'repository', 'link'] else state,
+                      if state in ['own', 'repository', 'link']
+                      else info.detail | default(state) if kind == 'copy' and state == 'file'
+                      else state,
                   })
                 ] -%}
       {%-     endif -%}

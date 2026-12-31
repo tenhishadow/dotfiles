@@ -7,6 +7,11 @@
     - ../roles/system/vars/archlinux.yml
     - ../roles/system/vars/archlinux-packages.yml
   tasks:
+    - name: Contract Tests | Verify the local cache service mask
+      ansible.builtin.assert:
+        that: "'passim.service' in system_masked_services"
+        quiet: true
+
     - name: Contract Tests | Run invalid dotfiles cases
       ansible.builtin.include_tasks: dotfiles_validation.yml
       loop:

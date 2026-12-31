@@ -42,8 +42,8 @@ discard propagation can reveal allocation patterns; enabling the timer does
 not change the existing encryption policy or boot arguments.
 
 Privacy-focused dotfiles can reduce background checks, notifications, telemetry,
-or audit submissions. For example, npm audit submission is disabled by default
-in the managed `.npmrc`; run `npm audit` explicitly when you want that registry
-check for a project. Terraform checkpoint calls are also disabled; review
-Terraform and provider updates explicitly when you want upgrade or security
-bulletin signals.
+or audit submissions. The npm baseline disables audit submission. Run
+`npm audit` explicitly for a project when needed. The role keeps package
+manager credentials out of linked files by [seeding local copies](adoption.md#package-manager-settings).
+Terraform checkpoint calls are also disabled. Review Terraform and provider
+updates explicitly for upgrades and security bulletins.

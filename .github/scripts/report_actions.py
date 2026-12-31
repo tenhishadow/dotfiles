@@ -11,19 +11,35 @@ from pathlib import Path
 
 def check_extraction(log: Path) -> None:
     """Check extracted names even when no newer releases were found."""
-    for line in log.read_text(encoding="utf-8").splitlines():
-        event = json.loads(line)
-        if event.get("msg") != "packageFiles with updates":
-            continue
-        config = event["config"]
-        if not any(item["deps"] for item in config.get("github-actions", [])):
-            raise SystemExit("Renovate extracted no GitHub Actions")
-        bootstrap = {
-            dep["depName"]
-            for item in config.get("regex", [])
-            if item["packageFile"] == ".github/actions/setup/action.yml"
-            for dep in item["deps"]
-        }
+    if not log.is_file():
+        raise SystemExit("Renovate did not write the dependency report")
+    for number, line in enumerate(
+        log.read_text(encoding="utf-8").splitlines(), 1
+    ):
+        try:
+            event = json.loads(line)
+            if event.get("msg") != "packageFiles with updates":
+                continue
+            config = event["config"]
+            if not any(
+                item["deps"] for item in config.get("github-actions", [])
+            ):
+                raise SystemExit("Renovate extracted no GitHub Actions")
+            bootstrap = {
+                dep["depName"]
+                for item in config.get("regex", [])
+                if item["packageFile"] == ".github/actions/setup/action.yml"
+                for dep in item["deps"]
+            }
+        except (
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as error:
+            raise SystemExit(
+                f"Invalid Renovate log entry at line {number}: {error}"
+            ) from error
         missing = {"astral-sh/uv", "go-task/task"} - bootstrap
         if missing:
             raise SystemExit(

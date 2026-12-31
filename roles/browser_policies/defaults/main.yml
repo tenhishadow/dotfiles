@@ -31,8 +31,8 @@ browser_policies_chromium_base_policies:
   AutofillAddressEnabled: false
   AutofillCreditCardEnabled: false
   PaymentMethodQueryEnabled: false
-  # Disabled: Brave does not start reliably with SyncDisabled enforced.
   BrowserSignin: 0
+  # Omit SyncDisabled because enforcing it can prevent Brave from starting.
   MetricsReportingEnabled: false
   SearchSuggestEnabled: false
   SpellCheckServiceEnabled: false

@@ -125,3 +125,23 @@ def test_report_paths_must_match_the_role_paths(
     )
     assert completed.returncode == bool(finding)
     assert (finding or "managed paths consistent") in completed.stdout
+
+
+def test_browser_policy_report_lists_other_managed_files(
+    tmp_path, monkeypatch, capsys
+):
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    target = managed / "current.json"
+    target.touch()
+    old = managed / "old.json"
+    old.write_text("private contents")
+    (managed / "nested").mkdir()
+    monkeypatch.setattr(report, "BROWSER_POLICY_PATHS", [str(target)])
+    monkeypatch.setenv("PATH", str(tmp_path))
+    report.print_browser_policies_report()
+    output = capsys.readouterr().out
+    assert output.count(str(target)) == 1
+    assert str(old) in output
+    assert "private contents" not in output
+    assert "nested" not in output

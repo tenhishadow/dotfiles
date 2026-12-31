@@ -16,7 +16,7 @@ from assert_ansible_convergence import check_stats
 from workstation_report import PLAN_ACTIONS
 
 LINKS = (".alpharc", ".config/app/app.conf", "skills/demo/SKILL.md", "zeta")
-SEEDS = ("keptrc", "migratedrc", "seedrc")
+SEEDS = ("keptrc", "migratedrc", "seedrc", "samerc")
 ALIAS = "alias/demo/SKILL.md"  # Leads to a managed link under another name.
 CLEANUP = ("removed", "foreign", "kept", ".pam_environment", ALIAS)
 EXTRA = ("extra", "root_owned", "closed", "readonly", "payload")
@@ -172,6 +172,7 @@ def _populate_homes(homes, payload, foreign):
     _write(homes / "linked/.pam_environment")
 
     _write(homes / "seeded/keptrc")
+    _write(homes / "seeded/samerc", "managed samerc\n")
     (homes / "seeded/migratedrc").symlink_to(payload / "migratedrc")
 
     _write(homes / "adopted/.alpharc")
@@ -421,6 +422,14 @@ def test_baselines_are_local_copies(runs):
         ("keep", "keptrc"),
         ("migrate", "migratedrc"),
     }
+    entries = json.loads((runs.root / "homes/seeded.json").read_text())
+    found = {
+        item["payload"]: item["found"]
+        for item in entries
+        if item["kind"] == "copy"
+    }
+    assert found["keptrc"] == "file, differs from payload"
+    assert found["samerc"] == "file"
     after = runs.apply.after["seeded"]
     assert {after[path][0] for path in SEEDS} == {"-rw-------"}
     assert after["state/dir"][0] == "drwx------"

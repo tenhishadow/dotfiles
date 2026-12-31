@@ -349,9 +349,9 @@ def test_labeler_only_writes_metadata_for_same_repository_prs(github_yaml):
         "reopened",
     }
     job = workflow["jobs"]["labeler"]
-    assert (
-        "github.event.pull_request.head.repo.full_name == github.repository"
-        in job["if"]
+    assert " ".join(job["if"].split()) == (
+        "github.event.pull_request.head.repo.full_name == github.repository "
+        "&& github.actor != 'dependabot[bot]'"
     )
     assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
     (step,) = job["steps"]

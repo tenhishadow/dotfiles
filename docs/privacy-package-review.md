@@ -10,9 +10,11 @@ The manifest has 208 entries. Two of them are templates that
 `roles/system/vars/archlinux.yml` resolves: `system_cron_package` to `cronie`
 and `system_nodejs_package` to `nodejs-lts-krypton`. A plain name match against
 the package database therefore finds only 206. The Reviewed column holds the
-Arch Linux repository release checked on 2026-12-20; it records the review and
-pins nothing. `.test/test_privacy_package_review.py` fails when this list and
-the manifest diverge, so a new package needs a reviewed row.
+Arch Linux repository version at the baseline review on 2026-12-20.
+The `markdownlint-cli2` entry was added on 2026-12-31. These versions record
+observations and do not pin packages. `.test/test_privacy_package_review.py`
+fails when this list and the manifest diverge, so each new package needs a
+reviewed row.
 
 ## Legend
 
@@ -128,7 +130,7 @@ code paths stay quiet.
 | ------- | -------- | ---- | --------------- | ------- | ----- | ------------- |
 | `element-desktop` | 1.12.25-1 | extra | functional | manual: keep Analytics off (stored with the account) | src, bin | PostHog after consent, bug reports on request, integration manager and identity server are configured; capture gate not fully traced. |
 | `telegram-desktop` | 7.5.3-1 | extra | functional | manual: Update automatically (owner choice) | src, bin | Update check and crash reports are built in (not observed at runtime). Turning off frequent contacts deletes the collected ratings; owner only. |
-| `mattermost` | 12.2.1-1 | extra | none | out of scope: server settings stay outside this repository | pkg, src | Server package; the unit is not enabled. A started server defaults to diagnostics, Sentry, notices and marketplace on. |
+| `mattermost` | 12.2.1-1 | extra | none | not needed for the inactive service. Server settings stay outside this repository | pkg, src | Server package; the unit is not enabled. A started server defaults to diagnostics, Sentry, notices and marketplace on. |
 | `firefox` | 162.0.1-2 | extra | functional | system layer: `/etc/firefox/policies/policies.json` | src, run, test | Remote Settings, Safe Browsing, add-on and GMP updates, push, region and connectivity checks remain; Translations and PDF alt text download models on first use. |
 
 ### System
@@ -212,7 +214,7 @@ code paths stay quiet.
 | `jq` | 1.8.2-1 | extra | none | not needed | bin | none |
 | `yq` | 4.4.5-1 | extra | none | not needed | pkg | none |
 | `shellcheck` | 0.12.0-6 | extra | none | not needed | bin | none |
-| `kitty` | 0.51.1-1 | extra | none | managed: `update_check_interval 0` | src | Update checks exist only in kitty's own frozen builds. |
+| `kitty` | 0.51.1-1 | extra | none | managed: `update_check_interval 0` | src, test | Update checks exist only in kitty's own frozen builds. |
 | `xclip` | 0.13-6 | extra | none | not needed | bin | none |
 | `wl-clipboard` | 1:2.3.0-1 | extra | none | not needed | bin | none |
 | `github-cli` | 2.108.0-1 | extra | background | managed: `GH_TELEMETRY=false`, `GH_NO_UPDATE_NOTIFIER`, `GH_NO_EXTENSION_UPDATE_NOTIFIER` | doc, run, test | Processes without the shell or session environment use the defaults. |
@@ -222,9 +224,9 @@ code paths stay quiet.
 | `aws-cli` | 1.46.1-1 | extra | on request | none managed; `AWS_EC2_METADATA_DISABLED` breaks instance roles | src, run | Without credentials, lookup probes the link-local metadata address. |
 | `just` | 1.59.0-1 | extra | none | not needed | bin, run | none |
 | `pre-commit` | 4.7.0-1 | extra | on request | not needed | src | Hook environments download on first use. |
-| `terraform` | 1.15.9-1 | extra | background | managed: `~/.terraformrc` checkpoint off, `CHECKPOINT_DISABLE` | doc, run | No upgrade or security bulletin notices (trade-off). |
-| `packer` | 1.16.3-1 | extra | background | managed: `CHECKPOINT_DISABLE` | bin, run | No upgrade or security bulletin notices (trade-off). |
-| `terragrunt` | 1.2.1-1 | extra | background | managed: `CHECKPOINT_DISABLE`, `~/.terraformrc` | bin, run | Another binary in `TG_TF_PATH` keeps its own checks; telemetry exporters are opt-in. |
+| `terraform` | 1.15.9-1 | extra | background | managed: `~/.terraformrc` checkpoint off, `CHECKPOINT_DISABLE` | doc, run, test | No upgrade or security bulletin notices (trade-off). |
+| `packer` | 1.16.3-1 | extra | background | managed: `CHECKPOINT_DISABLE` | bin, run, test | No upgrade or security bulletin notices (trade-off). |
+| `terragrunt` | 1.2.1-1 | extra | background | managed: `CHECKPOINT_DISABLE`, `~/.terraformrc` | bin, run, test | Another binary in `TG_TF_PATH` keeps its own checks; telemetry exporters are opt-in. |
 | `ugrep` | 7.8.5-1 | extra | none | not needed | bin, run | none |
 | `fzf` | 0.75.0-1 | extra | none | not needed | bin, run | none |
 | `ttf-ibm-plex` | 6.4.0-2 | extra | none | not needed | pkg | none |
@@ -242,21 +244,21 @@ code paths stay quiet.
 | `typescript-language-server` | 6.0.0-1 | extra | none | managed: `disableAutomaticTypingAcquisition` in `lsp.lua` | src, test | none for the server |
 | `vscode-css-languageserver` | 1.136.0-1 | extra | none | not needed | src | none found |
 | `vscode-html-languageserver` | 1.136.0-1 | extra | none | not needed | src | none found |
-| `vscode-json-languageserver` | 1.136.0-1 | extra | background | none (no schema download switch) | src | Remote schema URLs are fetched when matching files open. |
-| `yaml-language-server` | 1.24.0-1 | extra | background | managed: `yaml.schemaStore.enable=false`; CRD store stays on | src, test | The CRD catalog and schema URLs are fetched when matching files open; no network telemetry. |
+| `vscode-json-languageserver` | 1.136.0-1 | extra | background | manual: leave `handledSchemaProtocols` at its default for validation | src, doc | Remote schema URLs may be fetched by the server or its client. |
+| `yaml-language-server` | 1.24.0-1 | extra | background | managed: `yaml.schemaStore.enable=false` directly and via Helm LS, CRD store enabled | src, test | The CRD catalog and schema URLs are fetched when matching files open; no network telemetry. |
 | `lua-language-server` | 3.19.4-1 | extra | none | not needed; telemetry was removed in 3.6.5 | src | none found |
 | `arduino-language-server` | 0.7.7-1 | extra | on request | managed: `ARDUINO_UPDATER_ENABLE_NOTIFICATION=false` for `arduino-cli` | src, run, test | The `arduino-cli` dependency downloads indexes and cores on request; its interactive update check stays off. |
 | `eslint-language-server` | 3.0.24-1 | extra | none | not needed | src | none found |
 | `python-lsp-server` | 1.15.0-1 | extra | none | not needed | src | none found |
-| `python-pip` | 26.3.1-1 | extra | background | managed: `disable-pip-version-check` in `pip.conf` | src | Installs contact indexes by design. |
+| `python-pip` | 26.3.1-1 | extra | background | managed: copy-once `disable-pip-version-check` in `pip.conf` | src, test | Installs contact indexes by design. |
 | `python-pipx` | 1.21.8-1 | extra | on request | not needed | src, run | Installs contact indexes by design. |
 | `cython` | 3.3.2-1 | extra | none | not needed | src | none found |
 | `jdk-openjdk` | 27.0.1.1.u4-1 | extra | none | not needed | pkg, run | Applications set their own behavior. |
 | `openjdk-doc` | 27.0.1.1.u4-1 | extra | none | not needed | pkg | none |
 | `openjdk-src` | 27.0.1.1.u4-1 | extra | none | not needed | pkg | none |
-| `yarn` | 1.22.22-2 | extra | background | managed: `disable-self-update-check` in `~/.yarnrc` | src | `YARN_ENABLE_TELEMETRY` has no effect on Yarn Classic. |
+| `yarn` | 1.22.22-2 | extra | background | managed: copy-once `disable-self-update-check` in `~/.yarnrc` | src, test | `YARN_ENABLE_TELEMETRY` has no effect on Yarn Classic. |
 | `nodejs-lts-krypton` | 24.22.3-3 | extra | none | not needed | pkg, run | none found |
-| `npm` | 12.2.3-1 | extra | background | managed: `~/.npmrc` `update-notifier`, `fund`, `audit` off | src | Install-time audit advisories are skipped (trade-off). |
+| `npm` | 12.2.3-1 | extra | background | managed: copy-once `~/.npmrc` `update-notifier`, `fund`, `audit` off | src, test | Install-time audit advisories are skipped (trade-off). |
 | `starship` | 1.28.1-1 | extra | none | not needed | bin, run | none found |
 | `ttf-nerd-fonts-symbols` | 3.5.1-1 | extra | none | not needed | pkg | none |
 | `ttf-nerd-fonts-symbols-mono` | 3.5.1-1 | extra | none | not needed | pkg | none |

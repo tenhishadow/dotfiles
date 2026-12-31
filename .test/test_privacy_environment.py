@@ -22,8 +22,7 @@ GENERATOR = Path(
 # environment.d entries that are not privacy opt-outs.
 NOT_PRIVACY = frozenset({"SSH_AUTH_SOCK"})
 # `export NAME="${NAME-default}"` keeps an explicit empty value. Tools that
-# act on any non-empty value, such as Claude Code for DISABLE_TELEMETRY, are
-# opted back in for one shell that way.
+# act on any non-empty value can then ignore this particular switch.
 PRESENCE_EXPORT = re.compile(r'^export (\w+)="\$\{\1-[^}]*\}"$', re.MULTILINE)
 # The reviewed opt-outs and the ones among them that use the presence form.
 # Keep both by hand: the payload files only prove that they agree.
@@ -195,14 +194,24 @@ def test_exactly_the_reviewed_variables_use_the_presence_form():
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED_PRESENCE))
-def test_empty_presence_variable_stays_an_opt_in(shell_environment, name: str):
+def test_empty_presence_variable_stays_empty(shell_environment, name: str):
     sourced = shell_environment(**{name: ""})
     assert sourced.get(name) == "", f"{name} was overwritten"
 
 
 def test_explicit_value_wins_over_the_default(shell_environment):
-    sourced = shell_environment(GH_TELEMETRY="log")
-    assert sourced.get("GH_TELEMETRY") == "log"
+    preset = dict.fromkeys(
+        EXPECTED_OPT_OUTS.keys() - EXPECTED_PRESENCE, "custom"
+    )
+    _assert_exports(preset, shell_environment(**preset))
+
+
+def test_reviewed_opt_outs_are_named_in_the_privacy_document(repo_root):
+    text = (repo_root / "docs/privacy-policy-surfaces.md").read_text(
+        encoding="utf-8"
+    )
+    names = set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", text))
+    assert not EXPECTED_OPT_OUTS.keys() - names
 
 
 @pytest.mark.parametrize("name", sorted(STRICT_VALUES))

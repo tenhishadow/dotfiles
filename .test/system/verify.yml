@@ -48,6 +48,7 @@
       - /etc/ssh/sshd_config.d/20-dotfiles.conf
       - /etc/sysctl.d/999-ansible.conf
       - /etc/systemd/journald.conf.d/10-dotfiles.conf
+      - /etc/systemd/system/passim.service
       - /etc/systemd/timesyncd.conf.d/10-dotfiles.conf
       - /etc/chrony.conf
       - /root/.config/systemd/user/ssh-agent.service

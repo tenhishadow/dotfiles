@@ -115,21 +115,8 @@ tasks:
       }
   deps-codex:
     desc: Check that installed Codex and MCP packages match the linked manifests.
-    # npm ls ignores the lock file, so an older indirect package needs the
-    # comparison with node_modules/.package-lock.json, which npm ci writes.
-    preconditions:
-      - sh: >-
-          for package in codex-cli/locked {{.CODEX_MCP_PACKAGES}}; do
-          directory="$HOME/.local/share/${package}";
-          if [ -d "${directory}/node_modules" ]; then
-          npm ls --all --logs-max=0 --no-update-notifier --prefix "${directory}" &&
-          python3 -c 'import json, sys; lock, installed = (json.load(open(sys.argv[1] + name))["packages"]
-          for name in ("/package-lock.json", "/node_modules/.package-lock.json"));
-          sys.exit(any(lock.get(path, {}).get("version") != package["version"]
-          for path, package in installed.items()))' "${directory}" || exit 1;
-          fi;
-          done >/dev/null 2>&1
-        msg: Installed Codex or MCP packages differ from the linked manifests; run go-task codex:install.
+    cmd: >-
+      python3 .test/check_codex_packages.py codex-cli/locked {{.CODEX_MCP_PACKAGES}}
   deps-docker:
     desc: Check Docker availability for container validation.
     run: once

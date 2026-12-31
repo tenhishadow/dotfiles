@@ -18,6 +18,7 @@ load nested files, so consult the map even when the root loaded automatically.
   - `dotfiles/AGENTS.md`
   - `inventory/AGENTS.md`
   - `roles/AGENTS.md`
+  - `roles/browser_policies/AGENTS.md`
   - `roles/dotfiles/AGENTS.md`
   - `roles/system/AGENTS.md`
   - `roles/system/vars/AGENTS.md`

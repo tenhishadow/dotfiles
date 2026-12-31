@@ -35,12 +35,6 @@ dotfiles_mapping:
   - name: terraformrc
     payload: .terraformrc
     dest: "{{ dotfiles_home }}/.terraformrc"
-  - name: npmrc
-    payload: .npmrc
-    dest: "{{ dotfiles_home }}/.npmrc"
-  - name: yarnrc
-    payload: .yarnrc
-    dest: "{{ dotfiles_home }}/.yarnrc"
   - name: luacheckrc
     payload: .luacheckrc
     dest: "{{ dotfiles_home }}/.luacheckrc"
@@ -117,9 +111,6 @@ dotfiles_mapping:
   - name: direnv_config
     payload: .config/direnv/direnv.toml
     dest: "{{ dotfiles_config_dir }}/direnv/direnv.toml"
-  - name: pip_config
-    payload: .config/pip/pip.conf
-    dest: "{{ dotfiles_config_dir }}/pip/pip.conf"
   - name: httpie_config
     payload: .config/httpie/config.json
     dest: "{{ dotfiles_config_dir }}/httpie/config.json"
@@ -203,6 +194,19 @@ dotfiles_mapping:
     dest: "{{ dotfiles_home }}/.local/share/codex-cli/locked/package-lock.json"
 
 dotfiles_baseline_files:
+  # User-level package manager writes must stay outside the checkout.
+  - name: npmrc
+    payload: .npmrc
+    dest: "{{ dotfiles_home }}/.npmrc"
+    mode: "0600"
+  - name: yarnrc
+    payload: .yarnrc
+    dest: "{{ dotfiles_home }}/.yarnrc"
+    mode: "0600"
+  - name: pip_config
+    payload: .config/pip/pip.conf
+    dest: "{{ dotfiles_config_dir }}/pip/pip.conf"
+    mode: "0600"
   # Desktop settings tools rewrite these files in place.
   - name: kde_keyboard
     payload: .config/kxkbrc
