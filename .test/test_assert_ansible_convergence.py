@@ -1,6 +1,7 @@
 """Tests for machine-readable Ansible convergence recaps."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -75,3 +76,23 @@ def test_malformed_results_are_rejected(tmp_path: Path, content, expected):
         expected in error
         for error in assert_ansible_convergence.check_recap(path)
     )
+
+
+def test_exit_status_follows_the_worst_result(
+    tmp_path: Path, repo_root, run_command
+):
+    recap = dict.fromkeys(assert_ansible_convergence.CONVERGENCE_COUNTERS, 0)
+    clean, dirty = tmp_path / "clean.json", tmp_path / "dirty.json"
+    for path, changed in ((clean, 0), (dirty, 1)):
+        stats = {"host": recap | {"ok": 1, "changed": changed}}
+        path.write_text(json.dumps({"stats": stats}), encoding="utf-8")
+    script = repo_root / ".test/assert_ansible_convergence.py"
+
+    def check(*paths):
+        return run_command([sys.executable, script, *paths])
+
+    assert check(clean).returncode == 0
+    failed = check(dirty, clean)
+    assert failed.returncode == 1
+    assert "dirty: convergence failed" in failed.stderr
+    assert check().returncode == 2

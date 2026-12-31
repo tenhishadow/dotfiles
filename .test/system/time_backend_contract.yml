@@ -6,7 +6,7 @@
   vars:
     system_time_enabled: true
     system_chrony_enabled: "{{ contract_tests_time_case.chrony_enabled | default(true) }}"
-    system_timesyncd_enabled: true
+    system_timesyncd_enabled: "{{ contract_tests_time_case.timesyncd_enabled | default(true) }}"
     system_can_manage_systemd: "{{ contract_tests_time_case.manageable | default(true) }}"
     system_is_virtual_machine: "{{ contract_tests_time_case.virtual_machine }}"
 

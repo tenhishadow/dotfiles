@@ -103,6 +103,10 @@
           virtual_machine: true
           chrony_enabled: false
           expected: *disabled_time
+        - name: disabled physical host backend
+          virtual_machine: false
+          timesyncd_enabled: false
+          expected: *disabled_time
       loop_control:
         loop_var: contract_tests_time_case
         label: "{{ contract_tests_time_case.name }}"

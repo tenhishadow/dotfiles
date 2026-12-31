@@ -180,6 +180,56 @@ check_policy_tags() {
     printf '%s\n' 'The absent state must remove the managed policy file.' >&2
     exit 1
   fi
+
+  # The host inventory turns the role's default extension lockdown off.
+  uv run ansible-playbook playbook_browser_policies.yml -e '{
+    "browser_policies_extension_lockdown_enabled": true,
+    "browser_policies_firefox_extension_settings":
+      {"probe@example.invalid": {"installation_mode": "allowed"}},
+    "browser_policies_vscode_allowed_extensions": {"*": false, "example.probe": true}
+  }'
+  python3 - <<'PY'
+import json
+from pathlib import Path
+
+
+def load(path):
+    return json.loads(Path("/etc", path).read_text())
+
+
+blocked = {
+    "*": {
+        "installation_mode": "blocked",
+        "blocked_install_message": "Extensions are managed by dotfiles.",
+    }
+}
+probe = {"probe@example.invalid": {"installation_mode": "allowed"}}
+for browser in ("brave", "chromium"):
+    policy = load(f"{browser}/policies/managed/10-dotfiles-managed.json")
+    assert policy["ExtensionSettings"] == blocked, browser
+for application, expected in (("firefox", blocked | probe), ("thunderbird", blocked)):
+    policy = load(f"{application}/policies/policies.json")
+    assert policy.keys() == {"policies"}, application
+    assert policy["policies"]["ExtensionSettings"] == expected, application
+extensions = load("vscode/policy.json")["AllowedExtensions"]
+assert isinstance(extensions, str), "VS Code reads this list as a JSON string"
+assert json.loads(extensions) == {"*": False, "example.probe": True}
+PY
+}
+
+check_policy_check_mode() {
+  local before
+  local -a policy_state=(
+    find /etc/brave /etc/chromium /etc/firefox /etc/thunderbird /etc/vscode
+    -printf '%p %y %m %s %T@\n'
+  )
+
+  before="$("${policy_state[@]}" 2>/dev/null | sort || true)"
+  go-task browser-policies:check >/dev/null
+  if [[ -z "${before}" || "$("${policy_state[@]}" 2>/dev/null | sort || true)" != "${before}" ]]; then
+    printf '%s\n' 'The policy dry run changed a managed path.' >&2
+    exit 1
+  fi
 }
 
 check_time_dropin_tags() {
@@ -225,7 +275,7 @@ check_time_dropin_tags() {
 }
 
 check_nodejs_package_migration() {
-  local nodejs_package
+  local nodejs_package multilib_db
   nodejs_package="$(system_package system_nodejs_package)"
   local -a package_args=(
     --tags pkg
@@ -236,7 +286,14 @@ check_nodejs_package_migration() {
   # The current release never leaves the repositories, unlike an older LTS line.
   pacman --disable-sandbox -S --noconfirm --needed --noprogressbar \
     -- nodejs npm >/dev/null
+  # The image has multilib enabled and synced, unlike a new host.
+  multilib_db="$(system_package system_multilib_db_path)"
+  rm -- "${multilib_db}"
   uv run ansible-playbook playbook_system.yml "${package_args[@]}"
+  if [[ ! -s "${multilib_db}" ]]; then
+    printf '%s\n' 'The pkg tag did not fetch the missing multilib database.' >&2
+    exit 1
+  fi
 
   # The query also matches provides, so it names the one installed provider.
   if [[ "$(pacman -Qq -- nodejs)" != "${nodejs_package}" ]]; then
@@ -415,6 +472,7 @@ uv run ansible-playbook .test/system/time_contract.yml
 rm -f -- /etc/chrony.conf
 
 seed_previous_policy
+check_policy_check_mode
 printf '%s\n' 'Applying all repository layers in the Arch container...'
 # Exercise real container guards independently from the separate CI guard.
 CI=false go-task all -- --skip-tags pkg,aur
