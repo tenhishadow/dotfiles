@@ -12,22 +12,24 @@ browser policy changes remain explicit opt-ins. The former
 
 ## Requirements
 
-- `git`, `go-task`, and `uv`
+- `git`, `go-task`, and `uv` for the default user install
+- `python3` on PATH for `go-task doctor`, `go-task dotfiles:plan`, the system
+  and policy reports, the Actions dependency report and repository validation
 - Arch Linux and `sudo` for the opt-in system and policy layers
 - Docker for full local validation
 - Node.js and npm for repository validation; `go-task doctor` checks the version
-  required by the pinned Renovate. Node.js 20.18.1 or newer and npm for the
-  managed Codex/MCP runtimes
+  required by the pinned Renovate. npm and a Node.js release that satisfies the
+  `engines` fields in the managed Codex/MCP lockfiles for those runtimes
 - Go and Neovim for the complete local dependency-upgrade workflow
 
 On Arch Linux:
 
 ```bash
-sudo pacman -Syu --needed git go-task uv
+sudo pacman -Syu --needed git go-task python uv
 ```
 
-The default task checks these prerequisites but never installs them or invokes
-`sudo`. Environment support and test coverage are defined in
+The default task checks for Git and uv before uv sets up the locked Python
+environment. It never invokes `sudo`. Environment support and test coverage are defined in
 [`docs/architecture.md`](docs/architecture.md).
 
 ## Quick Start
@@ -42,8 +44,8 @@ go-task dotfiles:plan   # every path now reads "keep"
 ```
 
 `go-task` runs `playbook_install.yml` only. It checks every destination before
-the first write and stops with the full list when a file, directory, or link
-there is not its own. [Adoption](docs/adoption.md#existing-files) explains how
+the first write and lists conflicts at managed paths. Local regular files at
+copy-once destinations keep their contents. [Adoption](docs/adoption.md#existing-files) explains how
 to keep such a file, for example the `~/.bashrc` of a new account. The run then
 links payloads from `dotfiles/` into `$HOME` and removes only explicitly listed
 legacy symlinks that resolve into the repository payload.
@@ -165,7 +167,12 @@ or review validation code. `prepare-dotfiles-pr` handles reviewed commits and
 PR preparation within the user's publication scope.
 `go-task docs:instructions:check` checks recognized
 references, native imports, and Claude skill links. It includes the managed
-user skills and excludes generated Neovim workspaces.
+user skills and excludes generated Neovim workspaces. The root map is the
+fallback for nested rules. The check verifies the files and references,
+while each client controls which instructions it loads in a session.
+
+Only Codex has a managed command hook. The Google configuration targets
+Gemini CLI. It does not configure Antigravity CLI or manage account settings.
 
 The managed user payload places a locally adapted, explicit-only Ponytail skill
 in `~/.agents/skills/`, the cross-agent user skill
@@ -243,7 +250,7 @@ public sources. Select another env file for a one-off run with
 ## Operator Documentation
 
 - [`docs/architecture.md`](docs/architecture.md): layers, environments, and safety boundaries
-- [`docs/adoption.md`](docs/adoption.md): first-use and forking guidance
+- [`docs/adoption.md`](docs/adoption.md): first-use, forking, and [2.x upgrade](docs/adoption.md#upgrading-from-2x) guidance
 - [`docs/security-notes.md`](docs/security-notes.md): personal-baseline security caveats
 - [`docs/privacy-policy-surfaces.md`](docs/privacy-policy-surfaces.md): managed privacy and AI-client surfaces
 - [`docs/migration-from-ans-workstation.md`](docs/migration-from-ans-workstation.md): former repository location map

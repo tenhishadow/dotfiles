@@ -1,12 +1,26 @@
 """Regression tests for instruction discovery and provider references."""
 
+import re
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
+import yaml
 
 import check_instruction_refs
+import gen_agents_map
+
+# The required and optional keys of the Agent Skills format. A key that only
+# one provider reads needs a visible decision here.
+SKILL_KEYS = {
+    "allowed-tools",
+    "compatibility",
+    "description",
+    "license",
+    "metadata",
+    "name",
+}
 
 
 def _write(
@@ -25,6 +39,28 @@ def test_hidden_repository_paths_are_checked(tmp_path: Path, prefix):
     assert check_instruction_refs.check_paths(tmp_path, f"`{ref}`")
     _write(tmp_path, ref)
     assert not check_instruction_refs.check_paths(tmp_path, f"[guide]({ref})")
+
+
+@pytest.mark.parametrize(
+    ("text", "unknown"),
+    [
+        ("Run `go-task verify`, or `go-task` alone.", []),
+        ("sudo pacman -Syu --needed git go-task uv", []),
+        ("Run `go-task gone` first.", ["gone"]),
+        ("    $ go-task gone:task -- -q", ["gone:task"]),
+    ],
+    ids=["known", "package-list", "inline", "prompt"],
+)
+def test_command_references_must_name_a_task(tmp_path: Path, text, unknown):
+    _write(
+        tmp_path,
+        "Taskfile.yml",
+        "tasks:\n  default:\n    cmd: x\n  verify:\n    cmd: x\n",
+    )
+    tasks = check_instruction_refs.taskfile_task_names(tmp_path)
+    assert check_instruction_refs.check_go_tasks(text, tasks) == [
+        f"unknown go-task target: go-task {name}" for name in unknown
+    ]
 
 
 def test_repository_globs_and_external_paths(tmp_path: Path):
@@ -95,6 +131,27 @@ def test_managed_skills_are_scanned_but_generated_workspaces_are_not(
     assert check_instruction_refs.doc_files(tmp_path) == [managed]
 
 
+def test_ignored_notes_are_not_instruction_documents(git, tmp_path: Path):
+    git(tmp_path, "init", "--quiet")
+    _write(tmp_path, ".gitignore", "docs/audits/\n")
+    _write(tmp_path, "docs/audits/note.md", "`.test/missing.py`\n")
+    _write(tmp_path, "docs/audits/AGENTS.md")
+    _write(
+        tmp_path,
+        ".git/info/exclude",
+        ".agents/skills/private/\n.github/instructions/private.*\n",
+    )
+    _write(tmp_path, ".agents/skills/private/SKILL.md")
+    _write(tmp_path, ".github/instructions/private.instructions.md")
+    assert not check_instruction_refs.check_provider_adapters(tmp_path)
+    draft = _write(tmp_path, "docs/draft.md")
+    nested = _write(tmp_path, "roles/AGENTS.md")
+    assert check_instruction_refs.doc_files(tmp_path) == [draft, nested]
+    assert gen_agents_map.nested_agents(tmp_path) == ["roles/AGENTS.md"]
+    _write(tmp_path, ".agents/skills/visible/SKILL.md")
+    assert len(check_instruction_refs.check_provider_adapters(tmp_path)) == 1
+
+
 def test_native_imports_resolve_relative_to_the_adapter(tmp_path: Path):
     _write(tmp_path, "CLAUDE.md", "@AGENTS.md\n")
     _write(tmp_path, "GEMINI.md", "@./AGENTS.md\n")
@@ -123,3 +180,94 @@ def test_claude_skill_links_must_resolve_to_the_canonical_skill(
         alias.symlink_to(target)
     errors = check_instruction_refs.check_provider_adapters(tmp_path)
     assert bool(errors) == (target != "../../.agents/skills/example")
+
+
+def _front_matter(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8").split("---\n")[1])
+
+
+def _skill_problems(manifest: Path) -> list[str]:
+    """Name each rule of the Agent Skills format that a manifest breaks."""
+    meta = _front_matter(manifest)
+    name = str(meta.get("name", ""))
+    metadata = meta.get("metadata", {})
+    description = meta.get("description")
+    broken = {
+        "name": not re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", name)
+        or len(name) > 64,
+        "directory": name != manifest.parent.name,
+        "description": not isinstance(description, str)
+        or not description.strip()
+        or len(description) > 1024,
+        "keys": not meta.keys() <= SKILL_KEYS,
+        "metadata": not all(isinstance(v, str) for v in metadata.values()),
+    }
+    return [rule for rule, is_broken in broken.items() if is_broken]
+
+
+def test_skills_follow_the_agent_skills_format(repo_root: Path):
+    manifests = [
+        path
+        for path in check_instruction_refs.doc_files(repo_root)
+        if path.name == "SKILL.md"
+    ]
+    assert manifests
+    assert not {
+        m.parent.name: p for m in manifests if (p := _skill_problems(m))
+    }
+
+
+@pytest.mark.parametrize(
+    ("front", "problems"),
+    [
+        ("name: example\ndescription: x\n", []),
+        ("name: other\ndescription: x\n", ["directory"]),
+        ("name: Example\ndescription: x\n", ["name", "directory"]),
+        ("name: example\n", ["description"]),
+        ("name: example\ndescription: x\nmodel: y\n", ["keys"]),
+        ("name: example\ndescription:\n", ["description"]),
+        ("name: example\ndescription: '  '\n", ["description"]),
+        ("name: example\ndescription: 123\n", ["description"]),
+        ("name: example\ndescription: " + "x" * 1025 + "\n", ["description"]),
+        ("name: example\ndescription: >-\n  Use this\n  skill.\n", []),
+        (
+            "name: example\ndescription: x\nmetadata: {version: 1}\n",
+            ["metadata"],
+        ),
+    ],
+)
+def test_malformed_skill_front_matter_is_reported(
+    tmp_path: Path, front, problems
+):
+    manifest = _write(
+        tmp_path, "example/SKILL.md", f"---\n{front}---\n# Example\n"
+    )
+    assert _skill_problems(manifest) == problems
+
+
+def _dead_scopes(scopes, tracked):
+    return {
+        scope
+        for scope in scopes
+        if not any(PurePosixPath(name).full_match(scope) for name in tracked)
+    }
+
+
+def test_review_scopes_match_tracked_files(git, repo_root: Path):
+    tracked = git(repo_root, "ls-files").splitlines()
+    scopes = set()
+    for path in check_instruction_refs.doc_files(repo_root):
+        if not path.name.endswith(".instructions.md"):
+            continue
+        meta = _front_matter(path)
+        assert meta.keys() <= {"applyTo", "excludeAgent"}, path.name
+        scopes.update(meta["applyTo"].split(","))
+    assert {".github/**/*.yml", ".github/**/*.yaml"} <= scopes
+    # The second spelling is supported even when only .yml files exist.
+    assert _dead_scopes(scopes, tracked) <= {".github/**/*.yaml"}
+
+
+def test_review_scopes_recognize_both_yaml_suffixes():
+    scopes = {".github/**/*.yml", ".github/**/*.yaml", ".github/**/*.ymal"}
+    files = [".github/workflows/test.yml", ".github/fixture.yaml"]
+    assert _dead_scopes(scopes, files) == {".github/**/*.ymal"}

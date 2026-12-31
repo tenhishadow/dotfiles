@@ -37,7 +37,7 @@ validation.
 7. Run the `codespell` and `markdownlint-cli2` pre-commit hooks on changed files,
    then `go-task docs:instructions:check` and relevant generated-document checks.
    Include untracked Markdown and check relative links the checker does not
-   parse. Documentation-only edits do not need runtime suites.
+   parse.
 
 ## Completion
 

@@ -26,13 +26,6 @@ The root and parent `AGENTS.md` files own shared role and validation rules.
 
 ## Validation
 
-Use the root matrix for variable changes. For package manifest changes, run
-`go-task test:system` when Docker is available: it validates names against a
-fresh Arch container before the smoke and idempotency pass. Documentation-only
-edits need documentation checks.
-
-## Done Criteria
-
-- Vars stay deterministic, syntax-clean, and consistent with package manifest
-  conventions.
-- Package changes are explicit and reviewable.
+For package manifest changes, run `go-task test:system` when Docker is
+available: it validates names against a fresh Arch container before the smoke
+and idempotency pass.

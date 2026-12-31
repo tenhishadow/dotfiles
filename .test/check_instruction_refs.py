@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from gen_agents_map import EXCLUDED_DIRS, repo_root
+from gen_agents_map import EXCLUDED_DIRS, publishable, repo_root
 
 # Files that make up the instruction / documentation layer.
 DOC_GLOBS = (
@@ -98,7 +98,7 @@ def doc_files(root: Path) -> list[Path]:
                 and not relative.is_relative_to(".test/nvim")
             ):
                 found.add(path)
-    return sorted(found)
+    return sorted(publishable(root, found))
 
 
 def path_exists(root: Path, ref: str) -> bool:
@@ -159,7 +159,8 @@ def check_provider_adapters(root: Path) -> list[str]:
                         f"{name}: missing instruction import: {ref}"
                     )
 
-    for manifest in sorted((root / ".agents/skills").glob("*/SKILL.md")):
+    manifests = publishable(root, root.glob(".agents/skills/*/SKILL.md"))
+    for manifest in sorted(manifests):
         skill = manifest.parent
         alias = root / ".claude/skills" / skill.name
         if not alias.is_symlink() or alias.resolve() != skill.resolve():

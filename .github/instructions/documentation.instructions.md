@@ -28,6 +28,3 @@ Use `.agents/skills/write-markdown/SKILL.md` when editing documentation.
 - Keep skills scoped to real workflows, with accurate activation descriptions
   and observable completion criteria. Edit canonical `.agents/skills/`
   content; provider adapters and symlinks must not duplicate it.
-- Select Markdown, reference, and applicable generated-document checks for
-  documentation-only changes. Do not require host apply, runtime suites, or
-  Docker merely because prose lives under a role or automation directory.

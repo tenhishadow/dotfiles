@@ -16,7 +16,9 @@ Together the ownership map cannot drift in either direction.
 
 from __future__ import annotations
 
+import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 BEGIN = "<!-- BEGIN GENERATED: nested-agents (go-task docs:agents) -->"
@@ -39,10 +41,25 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def publishable(root: Path, paths: Iterable[Path]) -> list[Path]:
+    """Drop files that Git would not commit; keep all outside a checkout."""
+    if not (root / ".git").exists():
+        return list(paths)
+    listing = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    known = {root / name for name in listing.split("\0") if name}
+    return [path for path in paths if path in known]
+
+
 def nested_agents(root: Path) -> list[str]:
     """Return sorted repo-relative paths of every nested AGENTS.md."""
     paths = []
-    for path in root.rglob("AGENTS.md"):
+    for path in publishable(root, root.rglob("AGENTS.md")):
         if path == root / "AGENTS.md":
             continue
         relative = path.relative_to(root)

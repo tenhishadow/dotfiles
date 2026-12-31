@@ -139,7 +139,10 @@ tests must work from tracked inputs in a clean checkout; ignored installations,
 caches, and private overrides cannot be implicit prerequisites. Runtime checks
 may require tools installed by their declared setup step.
 
-- Always run `git diff --check` before finishing non-trivial changes.
+- Always run `go-task diff-check` before finishing non-trivial changes. Unlike
+  `git diff --check`, it also covers staged changes.
+- Run `go-task ci:static` before a PR. It is the CI gate and contains the lint,
+  Python, documentation and role contract checks below that need no container.
 - Run `go-task dotfiles:check` for user dotfiles, symlink mappings, cleanup,
   or default install flow changes.
 - Run `go-task lint` for Ansible, inventory, role, Taskfile, or playbook
