@@ -110,9 +110,16 @@ The same target pattern works for `google-chrome`, `microsoft-edge`,
 `vivaldi`, and other Chromium-based browsers with a Linux managed policy
 directory.
 
-The default targets cover both Brave and Chromium. They share the documented
-Chromium privacy baseline, while Brave-specific policy keys remain scoped to
-the Brave target.
+The shared defaults disable password storage and guest browsing, block
+notifications and prompt for download locations. Only Brave receives the
+Brave-specific keys.
+
+The policy pages in Chromium 159 and Brave 1.100 (Chromium 158) marked
+`AutofillAddressEnabled`, `AutofillCreditCardEnabled` and
+`PrivacySandboxPromptEnabled` as deprecated. The remaining defaults showed
+`OK`. Review the [AutofillSettings migration](https://chromeenterprise.google/intl/en_us/resources/release-notes/?ver=155)
+before retiring either autofill control. Recheck the effective policies on
+upgrades. A recognized key alone does not establish its runtime effect.
 
 Keep each value in the type that the Chromium policy schema declares. For
 example, `SafeBrowsingProtectionLevel` is an integer: Chromium reports a quoted
@@ -206,8 +213,14 @@ browser_policies_vscode_allowed_extensions: {}
 
 ## Extension Policy
 
-When `browser_policies_extension_lockdown_enabled: true`, the role merges a
-default wildcard block entry:
+The role defaults to `browser_policies_extension_lockdown_enabled: true`.
+The supplied inventory sets it to `false`, which the container tests verify.
+The family allowlists start empty. Before removing the override, allow the
+extensions you need in Chromium, Brave, Firefox and Thunderbird. Otherwise
+the next policy apply blocks every extension in those applications.
+VS Code has its own `browser_policies_vscode_allowed_extensions` setting.
+
+With lockdown enabled, the role merges this wildcard block into each family:
 
 ```yaml
 "*":
@@ -252,7 +265,8 @@ browser_policies_thunderbird_extension_settings:
 
 After applying, verify policies in the relevant applications:
 
-- Brave or Chromium: `brave://policy` and `brave://management`
+- Brave shows policies at `brave://policy` and management status at `brave://management`.
+- Chromium shows policies at `chrome://policy`.
 - Firefox-compatible browsers: `about:policies`
 - Thunderbird: Troubleshooting Information, then Enterprise Policies
 - VS Code: Settings UI managed-value lock icons
@@ -271,6 +285,14 @@ The role validates common variables, target shapes, target names, absolute
 policy paths, and generated policy file specs before writing system files.
 
 ## Rollback
+
+Brave installations from v2.0.0 may still have
+`/etc/brave/policies/managed/10-tenhishadow-managed.json`. Run
+`go-task browser-policies:report` to see additional files in the default
+managed directories. Check their ownership and effective settings in the
+browser. If the old file belongs to this deployment, move it to a private
+backup outside the managed directory before restarting Brave. The role leaves
+unlisted files alone, including during removal.
 
 Set `browser_policies_state: absent` for managed policy removal, inspect the
 Ansible backups of replaced files, or revert the role and inventory changes in

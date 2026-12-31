@@ -43,7 +43,10 @@ Parent directories for mapping destinations are derived from
 `dest` and created automatically. `dotfiles_baseline_files` uses the same item
 shape plus an optional `mode`; it copies missing files without overwriting local
 changes. A legacy symlink is migrated only when it points to that baseline's
-repository payload. Use `dotfiles_directories` only for extra directories that
+repository payload. `go-task dotfiles:plan` compares existing regular files
+with their payloads byte for byte. It reports differences or an unavailable
+comparison without printing file contents. Both keep the local file.
+Use `dotfiles_directories` only for extra directories that
 are not implied by a managed destination.
 
 `dotfiles_legacy_directory_links` supports narrow migrations from an old
@@ -79,8 +82,10 @@ facts are also role-prefixed to keep validation output clear.
 This role now includes safe user-level configs for tools already represented in
 the workstation package manifest, including Gemini CLI, K9s, Git Delta,
 Terraform CLI, bat, ripgrep, btop, direnv, npm, Yarn, pip, HTTPie, and VLC.
-Gemini CLI settings, VLC first-run answers, KDE keyboard settings and MIME
-associations are copy-once baselines because applications rewrite them.
+Applications rewrite Gemini CLI settings, VLC first-run answers, KDE keyboard
+settings, MIME associations and user configuration for npm, Yarn and pip.
+The role seeds those files once. See [package manager settings](../../docs/adoption.md#package-manager-settings)
+for the migration and rollback procedure.
 See [desktop migration](../../docs/adoption.md#desktop-and-signing-settings)
 for existing links and rollback.
 
@@ -119,9 +124,8 @@ not a shell security boundary or a substitute for secret-handling rules.
 Review new or changed hooks with `/hooks` before trusting them.
 
 K9s is configured with `readOnly: true`, so the managed default is intentionally
-read-only. Git Delta is the Git pager whenever `delta` is installed. npm uses
-`audit=false` as a privacy-first default; run `npm audit` explicitly in project
-workflows when needed.
+read-only. Git Delta is the Git pager whenever `delta` is installed. The npm
+baseline sets `audit=false`. Run `npm audit` explicitly when needed.
 
 Two payloads assume a Linux workstation. `environment.d` points `SSH_AUTH_SOCK`
 at the socket of the `ssh-agent` user service, which the system layer enables;

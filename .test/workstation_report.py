@@ -59,7 +59,7 @@ PLAN_ACTIONS = {
     "remove": "stale repository link or cron entry",
     "update": "repository link pointed at its current payload",
     "create": "missing, will be added",
-    "keep": "already in place",
+    "keep": "leave existing paths unchanged",
 }
 
 # Managed paths owned by the Ansible roles. They are duplicated here on purpose
@@ -282,7 +282,6 @@ def print_system_report() -> None:
 
 
 def print_browser_policies_report() -> None:
-    policy_paths = BROWSER_POLICY_PATHS
     policy_apps = (
         ("brave", ["--version"]),
         ("chromium", ["--version"]),
@@ -298,8 +297,24 @@ def print_browser_policies_report() -> None:
 
     section("Expected Managed Policy Files")
     print("role default paths; inventory overrides are not shown")
-    for path in policy_paths:
-        print(f"{path}: {status(Path(path))}")
+    expected = [Path(path) for path in BROWSER_POLICY_PATHS]
+    for path in expected:
+        print(f"{path}: {status(path)}")
+
+    section("Other files in Chromium-family managed directories")
+    for directory in sorted(
+        {p.parent for p in expected if p.parent.name == "managed"}
+    ):
+        try:
+            for path in sorted(directory.iterdir()):
+                if path not in expected and (
+                    path.is_symlink() or path.is_file()
+                ):
+                    print(f"  {path}")
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            print(f"  Cannot inspect {directory}: {error.strerror}")
 
 
 def main() -> int:

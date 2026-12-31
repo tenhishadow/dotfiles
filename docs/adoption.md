@@ -95,6 +95,9 @@ Resolve conflicts and review the plan before running `go-task`.
 - `~/.gemini/settings.json` becomes a local copy instead of a link, and later
   payload changes no longer reach it. `~/.pam_environment` is removed when it
   still links into this repository.
+- For Brave upgrades from v2.0.0, check `go-task browser-policies:report`
+  for `10-tenhishadow-managed.json`. The old file can override the new one.
+  Follow the [policy rollback notes](../roles/browser_policies/README.md#rollback).
 - Browser, Thunderbird, and VS Code policies gained privacy defaults, and the
   physical-host timesyncd drop-in loses its `FallbackNTP` line. Both layers stay
   opt-in; preview them with `go-task browser-policies:check` and
@@ -112,6 +115,19 @@ the old plan first.
 On macOS, the role leaves `~/.gnupg/gpg-agent.conf` alone. If a previous
 apply linked it, inspect the link and replace it with a local configuration
 before testing interactive signing.
+
+## Package manager settings
+
+The user role seeds `~/.npmrc`, `~/.yarnrc` and `~/.config/pip/pip.conf` once.
+Review `go-task dotfiles:plan` before applying. Links to the matching payload
+become private local files. Existing local files keep their contents. An
+entry marked `differs from payload` can reflect an intentional local edit.
+Review later changes to the defaults manually.
+
+Before migrating, check for uncommitted changes to these payloads. If a
+tool wrote credentials into the checkout, keep those changes out of Git.
+Back up local files outside the checkout before returning to a revision
+that links them.
 
 ## Updating and Returning
 
