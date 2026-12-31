@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/tenhishadow/dotfiles/compare/v3.0.0...v3.0.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* preserve desktop settings and catch incomplete installs ([#211](https://github.com/tenhishadow/dotfiles/issues/211)) ([b4a2adc](https://github.com/tenhishadow/dotfiles/commit/b4a2adcf1c209a2a85324dbd08ed4a7d59441376))
+
 ## [3.0.0](https://github.com/tenhishadow/dotfiles/compare/v2.5.2...v3.0.0) (2026-12-28)
 
 
