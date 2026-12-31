@@ -70,5 +70,7 @@ def test_review_rows_use_the_legend(repo_root: Path):
         name, _version, _repo, network, control, check, residual = row
         assert network in NETWORK_CLASSES, name
         assert {code.strip() for code in check.split(",")} <= CHECK_CODES, name
-        assert control, name
+        assert re.match(
+            r"^(?:managed:|system layer:|manual:|none\b|not needed\b)", control
+        ), name
         assert residual, name

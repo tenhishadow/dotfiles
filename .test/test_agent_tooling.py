@@ -43,12 +43,63 @@ def test_managed_configs_parse_to_mappings(repo_root: Path, suffix):
         assert isinstance(parsed, dict), path.name
 
 
+def test_network_and_app_access_are_explicit(repo_root):
+    directory = repo_root / "dotfiles/.codex"
+    configs = {
+        path.stem: tomllib.loads(path.read_text(encoding="utf-8"))
+        for path in directory.glob("*.toml")
+    }
+    network = {
+        name: config["sandbox_workspace_write"]["network_access"]
+        for name, config in configs.items()
+        if "sandbox_workspace_write" in config
+    }
+    assert network == {
+        "config.example": False,
+        "github-write.config": True,
+        "ui.config": False,
+    }
+    assert {
+        name
+        for name, config in configs.items()
+        if config.get("sandbox_mode") == "workspace-write"
+    } == network.keys()
+    apps = {
+        name: config["apps"]
+        for name, config in configs.items()
+        if "apps" in config
+    }
+    assert apps == {
+        "config.example": {
+            "_default": {
+                "enabled": False,
+                "destructive_enabled": False,
+                "open_world_enabled": False,
+                "default_tools_approval_mode": "prompt",
+            }
+        },
+        "github-write.config": {
+            "github": {
+                "enabled": True,
+                "destructive_enabled": False,
+                "open_world_enabled": False,
+                "default_tools_approval_mode": "writes",
+            }
+        },
+    }
+
+
 def test_profiles_enable_only_their_own_servers(repo_root: Path):
     def servers(path):
         return tomllib.loads(path.read_text(encoding="utf-8"))["mcp_servers"]
 
     directory = repo_root / "dotfiles/.codex"
-    known = servers(directory / "config.example.toml").keys()
+    example = servers(directory / "config.example.toml")
+    assert {key for key, config in example.items() if config["enabled"]} == {
+        "context7",
+        "openaiDeveloperDocs",
+    }
+    known = example.keys()
     profiles = {
         path.name.removesuffix(".config.toml"): servers(path)
         for path in directory.glob("*.config.toml")

@@ -19,13 +19,9 @@ settings here are personal defaults, not a generic security benchmark.
 | K9s | User dotfile | `~/.config/k9s/config.yaml` |
 | Git Delta | Git config | `~/.gitconfig` |
 | Terraform CLI | User CLI config | `~/.terraformrc` |
-| bat | User dotfile | `~/.config/bat/config` |
-| ripgrep | User dotfile plus shell export | `~/.config/ripgrep/ripgreprc` |
-| btop | User dotfile | `~/.config/btop/btop.conf` |
-| direnv | User dotfile plus Bash hook | `~/.config/direnv/direnv.toml`, `.bashrc` |
-| npm | User dotfile | `~/.npmrc` |
-| Yarn | User dotfile and environment variable | `~/.yarnrc`, `environment.d` |
-| pip | User dotfile | `~/.config/pip/pip.conf` |
+| npm | Copy-once user settings | `~/.npmrc` |
+| Yarn | Copy-once Classic settings and a modern Yarn environment variable | `~/.yarnrc`, `.bashrc`, `environment.d` |
+| pip | Copy-once user settings | `~/.config/pip/pip.conf` |
 | HTTPie | User dotfile | `~/.config/httpie/config.json` |
 | kitty | User dotfile | `~/.config/kitty/kitty.conf` |
 | VLC | Copy-once first-run baseline | `~/.config/vlc/vlcrc` |
@@ -56,10 +52,11 @@ variables to disabled values.
 In Gemini CLI `0.73.0`, `privacy.usageStatisticsEnabled=false` is the only
 setting that stops usage logging to Google and the creation of
 `~/.gemini/installation_id`; when enabled after a Google login, those events
-carry the account email. The `telemetry.*` keys and the `GEMINI_TELEMETRY_*`
-variables control only the OpenTelemetry export, which is off by default, and
-the variables do not override the settings file everywhere, so the file is
-authoritative. A trusted project's `.gemini/settings.json` can override the
+carry the account email. The `telemetry.*` keys and
+`GEMINI_TELEMETRY_ENABLED`, `GEMINI_TELEMETRY_TRACES_ENABLED`,
+`GEMINI_TELEMETRY_LOG_PROMPTS` and `GEMINI_TELEMETRY_USE_COLLECTOR` control
+OpenTelemetry export. These variables cannot replace the usage statistics
+setting in the file. A trusted project's `.gemini/settings.json` can override the
 user file, for example to turn usage statistics back on. With Login with
 Google, the Code Assist calls for experiments, quota, onboarding and edit
 metrics have no supported opt-out, and extension update checks have no setting.
@@ -76,8 +73,9 @@ blocked and updates arrive only with the package. `DISABLE_AUTOUPDATER` matters
 for launches that bypass the wrapper, such as the binary bundled with the
 editor extension. Claude Code treats any non-empty value of
 `DISABLE_TELEMETRY` and `DISABLE_ERROR_REPORTING` as an opt-out, including `0`,
-so `.bashrc` sets a default only when a variable is unset and an empty value
-opts back in for one shell.
+so `.bashrc` supplies defaults only for unset variables. Clearing
+`DISABLE_TELEMETRY` alone leaves `DO_NOT_TRACK` in effect. The one-session
+command below unsets both.
 
 Turning telemetry off also turns off feature-flag fetching. The environment
 variable reference lists the features that need it, among them cross-machine
@@ -95,13 +93,15 @@ pull request status and fast-mode availability checks therefore remain. The
 Claude Code extension sets `DISABLE_TELEMETRY=1` for its sessions because
 editor telemetry is off in Code OSS; the other variables reach those sessions
 only through the editor's environment, which Code OSS reads from a login shell
-when started from the desktop. Plain `bash -c` and other non-login,
-non-interactive shells do not read `.bashrc`; they inherit the values from
-`environment.d` once the systemd user manager reloads it, through
-`systemctl --user daemon-reload` or a new login, and only in programs started
-afterwards. `~/.claude/settings.json`
-stays an unmanaged regular file because Claude Code writes to it. Re-check the
-variables when upgrading Claude Code.
+when started from the desktop. Claude Code writes to `~/.claude/settings.json`,
+which stays an unmanaged regular file. Re-check the variables on upgrades.
+
+A plain `bash -c` inherits its parent's environment. On Linux, after
+`systemctl --user daemon-reload` or a new login, the systemd user manager
+passes `environment.d` values to programs it starts. Do not assume that
+cron, sudo, system services or remote SSH commands receive them. macOS
+does not load `environment.d`. There the defaults reach shells that read
+`.bashrc` and processes that inherit those shell exports.
 
 The Antigravity app keeps Enable Telemetry in the Settings panel under
 Account. The Antigravity CLI shows the same choice as Enable Telemetry in
@@ -124,13 +124,16 @@ runtime state and must stay out of git.
 The portable Codex example defaults to workspace-only writes without sandbox
 network access and keeps apps disabled. Context7 and the official OpenAI
 documentation MCP server are the only MCP servers enabled in that example.
+Both use `default_tools_approval_mode = "approve"`. Queries can go to these
+external services without a separate prompt.
 Keep `~/.codex/config.toml` an owner-only, host-local regular file because Codex
 stores project and hook trust state there. Optional service endpoints and
 credentials belong in local configuration. Dedicated managed profiles narrow the model,
 tool-output budget, filesystem access, and MCP surface for exploration,
 validation, deep review, live Grafana reads, browser UI work, and GitHub writes.
-The GitHub-write profile allows approved writes but disables destructive and
-open-world app capabilities.
+The `github-write` profile enables sandbox network access and the GitHub app.
+It requires approval for writes and disables destructive and open-world app
+capabilities.
 Profiles overlay the local base config; settings and additional MCP servers not
 named in a profile remain inherited. A user-config `[plugins]` table contains
 per-plugin overrides, so an empty table does not disable plugin-provided MCP
@@ -203,18 +206,30 @@ Git Delta is configured as the Git pager and interactive diff filter. Without
 `delta`, Git falls back to `$PAGER` and unfiltered interactive diffs;
 `go-task doctor` reports its availability.
 
-npm sets `audit=false` as a privacy-first trade-off to avoid registry audit
-submission by default. Run `npm audit` explicitly inside project workflows when
-you want that signal.
+The role [seeds npm, Yarn Classic and pip settings once](adoption.md#package-manager-settings).
+Their tools can save registry credentials and index URLs locally. Existing
+files keep their contents. Check `go-task dotfiles:plan` for differences.
+The npm baseline disables update notices, funding messages and automatic
+audit submissions. Run `npm audit` explicitly when needed. The pip baseline
+sets `disable-pip-version-check = true`.
+
+Git is an exception. The shared `~/.gitconfig` stays linked, so
+`git config --global` can write into the checkout. For personal values use
+`git config --file "$HOME/projects/.gitconfig"` with the key and value.
+The shared file includes this local file.
 
 Yarn Classic is managed through `~/.yarnrc`. `YARN_ENABLE_TELEMETRY=false`
 applies only to Yarn versions that honor the modern telemetry environment
 variable, not to the packaged Yarn Classic `1.22.22`; this repository does not
 manage Yarn Berry `.yarnrc.yml` files.
 
-Terraform checkpoint calls are disabled in the managed CLI config for privacy.
-That also disables HashiCorp upgrade and security bulletin checks from the CLI;
-run explicit provider and Terraform update review when you want that signal.
+The Terraform CLI config sets `disable_checkpoint` and
+`disable_checkpoint_signature` to `true`. This disables upgrade and security
+bulletin checks and the anonymous identifier used to deduplicate notices.
+Review provider and Terraform updates explicitly.
+
+See the [Chromium and Brave policy notes](../roles/browser_policies/README.md#chromium-based-browsers)
+for the browser versions checked and the settings marked deprecated.
 
 Thunderbird and Firefox policy keys are checked against the policy schema
 shipped in each application's `omni.ja` (`modules/policies/policies-schema.json`)
@@ -280,7 +295,8 @@ These controls were checked against the installed versions on 2026-12-20.
   `~/.arduino15/inventory.yaml`; this version's source never sends it.
 - Trivy 0.77.0 sends anonymous usage data to Aqua unless
   `--disable-telemetry` is set and checks for new releases unless
-  `--skip-version-check` is set; each flag is read from its `TRIVY_` variable.
+  `--skip-version-check` is set. The corresponding environment variables are
+  `TRIVY_DISABLE_TELEMETRY` and `TRIVY_SKIP_VERSION_CHECK`.
 - Syft 1.57.2 checks for application updates by default;
   `SYFT_CHECK_FOR_APP_UPDATE=false` turns that off.
 - sops 3.13.3 checks for the latest release during `--version`;
@@ -301,15 +317,16 @@ These controls were checked against the installed versions on 2026-12-20.
   `http cli check-updates` still fetches it, with TLS verification off.
 - kitty 0.51.1 runs its update check only in its own binary builds;
   `update_check_interval 0` keeps it off in any build.
-- Neovim: the lazy.nvim update checker is off, the YAML server does not fetch
-  the SchemaStore catalog, and the TypeScript server does not install `@types`
-  packages from npm (`disableAutomaticTypingAcquisition`). The YAML and Lua
-  servers have no network telemetry, so no telemetry keys are set. Schema URLs
-  supplied by `schemastore.nvim` and the Kubernetes CRD store are still fetched
-  when a matching file opens, because validation needs them; the JSON server
-  has no switch for these downloads. lazy.nvim installs missing plugins at
-  start, and the daily restore job enabled in the inventory fetches the plugins
-  that are not at their pins.
+- Neovim disables the lazy.nvim update checker and automatic TypeScript
+  `@types` installs. Both the direct [YAML server](https://github.com/redhat-developer/yaml-language-server)
+  and the one [Helm LS](https://github.com/mrjosh/helm-ls) starts receive
+  `schemaStore.enable = false`. Kubernetes CRD discovery stays enabled.
+  Validation can still fetch remote schemas for matching files. The
+  [JSON server](https://github.com/microsoft/vscode/blob/main/extensions/json-language-features/server/README.md)
+  uses `handledSchemaProtocols` to choose which URLs it handles itself. Other
+  requests go to the client. We keep the protocol defaults for validation.
+  lazy.nvim installs missing plugins at startup. The daily restore job
+  fetches plugins that differ from their pins.
 - Go 1.27.5 records telemetry locally by default (mode `local`). Run
   `go telemetry off` once per machine; Go stores the mode in its user config
   directory, which is runtime state and is not managed here. A new config
@@ -412,11 +429,12 @@ application when needed.
 - Dotfiles dry run: `go-task dotfiles:check`
 - Policy dry run: `go-task browser-policies:check`
 - Contract tests: `go-task test:python` covers the package review, the
-  environment opt-outs, the managed payloads and, where Firefox or Thunderbird
-  is installed, their policy schemas and handlers
+  environment opt-outs, file defaults and Chromium policy types. Firefox and
+  Thunderbird schema and handler probes run only where the expected application
+  archives are present. A skip leaves that application unverified.
 - Local reports: `go-task doctor`, `go-task dotfiles:plan`,
   `go-task system:report`, `go-task browser-policies:report`
-- Browser policies: `brave://policy`, `about:policies`, Thunderbird
+- Browser policies: `brave://policy`, `chrome://policy`, `about:policies`, Thunderbird
   Troubleshooting Information, and VS Code managed-setting indicators
 
 Official references used for these surfaces include:
@@ -441,7 +459,7 @@ Official references used for these surfaces include:
   <https://geminicli.com/docs/reference/configuration/>
   and <https://geminicli.com/docs/cli/telemetry/>
 - Thunderbird policy templates:
-  <https://thunderbird.github.io/policy-templates/templates/esr140/>
+  <https://thunderbird.github.io/policy-templates/policies/esr140/>
 - Terraform CLI configuration:
   <https://developer.hashicorp.com/terraform/cli/config/config-file>
 - Git Delta configuration:
@@ -457,7 +475,7 @@ Official references used for these surfaces include:
 - direnv shell hook:
   <https://direnv.net/docs/hook.html>
 - npm configuration:
-  <https://docs.npmjs.com/cli/v9/using-npm/config/>
+  <https://docs.npmjs.com/cli/v12/using-npm/config/>
 - Yarn Classic configuration:
   <https://classic.yarnpkg.com/lang/en/docs/yarnrc/>
 - Yarn Berry telemetry:

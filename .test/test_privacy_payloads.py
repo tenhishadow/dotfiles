@@ -71,7 +71,75 @@ def test_managed_payload_keeps_its_opt_out(
 
 
 @pytest.mark.parametrize(
-    "name", ["gemini_settings", "vlcrc", "kde_keyboard", "mimeapps"]
+    ("payload", "setting"),
+    [
+        (".npmrc", "update-notifier=false"),
+        (".npmrc", "fund=false"),
+        (".npmrc", "audit=false"),
+        (".yarnrc", "disable-self-update-check true"),
+        (".terraformrc", "disable_checkpoint = true"),
+        (".terraformrc", "disable_checkpoint_signature = true"),
+        (".config/kitty/kitty.conf", "update_check_interval 0"),
+    ],
+)
+def test_text_payload_keeps_its_opt_out(repo_root, payload, setting):
+    text = (repo_root / "dotfiles" / payload).read_text(encoding="utf-8")
+    assert setting in text.splitlines()
+
+
+def test_pip_disables_version_checks_for_all_commands(repo_root):
+    config = configparser.ConfigParser()
+    config.read(repo_root / "dotfiles/.config/pip/pip.conf", encoding="utf-8")
+    assert config.getboolean("global", "disable-pip-version-check")
+
+
+def test_chromium_policy_types_and_brave_scope(repo_root):
+    defaults = _load(repo_root / "roles/browser_policies/defaults/main.yml")
+    base = defaults["browser_policies_chromium_base_policies"]
+    targets = {
+        item["name"]: item.get("policies", {})
+        for item in defaults["browser_policies_chromium_targets"]
+    }
+    assert not any("Brave" in name for name in base)
+    assert not targets["chromium"]
+
+    def integers(policies):
+        # A JSON boolean and the integer 1 compare equal in Python.
+        assert all(type(value) in (bool, int) for value in policies.values())
+        return {
+            key: value
+            for key, value in policies.items()
+            if not isinstance(value, bool)
+        }
+
+    assert integers(base) == {
+        "BrowserSignin": 0,
+        "NetworkPredictionOptions": 2,
+        "DefaultIdleDetectionSetting": 2,
+        "DefaultGeolocationSetting": 2,
+        "SafeBrowsingProtectionLevel": 1,
+        "DefaultNotificationsSetting": 2,
+        "MemorySaverModeSavings": 1,
+    }
+    assert integers(targets["brave"]) == {
+        "DefaultBraveAdblockSetting": 2,
+        "DefaultBraveFingerprintingV2Setting": 3,
+        "DefaultBraveHttpsUpgradeSetting": 3,
+        "DefaultBraveReferrersSetting": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "gemini_settings",
+        "vlcrc",
+        "kde_keyboard",
+        "mimeapps",
+        "npmrc",
+        "yarnrc",
+        "pip_config",
+    ],
 )
 def test_application_rewritten_config_is_a_copy_once_baseline(
     repo_root: Path, name: str

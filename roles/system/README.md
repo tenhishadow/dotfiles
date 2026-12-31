@@ -68,6 +68,7 @@ go-task test:system
 | Limits | Writes `/etc/security/limits.d/10-dotfiles.conf` when `system_limits_enabled` is true. |
 | Pacman | Backs up and renders `/etc/pacman.conf` to enable multilib. Tag `pkg` fetches only the missing multilib database. Without that database, skipping package management also preserves the existing configuration. |
 | Reflector | Configures reflector and its systemd timer when systemd is available. |
+| Local network cache | Masks and stops `passim.service` when the role can manage systemd on the host. |
 | TRIM | Enables the packaged weekly `fstrim.timer` when this host opts in; keeps the upstream schedule and filesystem selection. |
 | Docker | Configures daemon settings and overlay module options when `system_docker_enabled` is true and the host is not CI/container. |
 | Laptop | Applies the camera blacklist on explicitly enabled physical hosts and removes the former module-managed entry. |
